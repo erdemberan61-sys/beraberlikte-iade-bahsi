@@ -1,5 +1,5 @@
 [app]
-title = Beraberlikte İade Bahsi
+title = Beraberlikte Iade Bahsi
 package.name = beraberlikteiade
 package.domain = com.erdem.bahis
 source.dir = .
