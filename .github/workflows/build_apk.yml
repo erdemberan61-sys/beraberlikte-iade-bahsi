@@ -43,7 +43,7 @@ jobs:
 
       - name: Build APK
         run: |
-          CFLAGS="-Wno-int-conversion" yes | buildozer android debug > build.log 2>&1 || (grep -iE "error:|fatal:|exception:|failed|command failed" build.log | tail -n 12 && exit 1 && exit 1)
+          CFLAGS="-Wno-int-conversion -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types" yes | buildozer android debug > build.log 2>&1 || (grep -iE "error:|fatal:|exception:|failed|command failed" build.log | tail -n 12 && exit 1 && exit 1)
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
