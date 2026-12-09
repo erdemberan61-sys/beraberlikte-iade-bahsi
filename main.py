@@ -1,3 +1,13 @@
+
+import urllib.request
+import ssl as _ssl
+
+def _android_http_get(url, headers=None, timeout=12):
+    ctx = _ssl._create_unverified_context()
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        return resp.status, resp.read().decode("utf-8", errors="ignore")
+
 import sys
 import threading
 threading.stack_size(8 * 1024 * 1024)
@@ -57,30 +67,49 @@ HEADERS = {
 
 
 def devalue_coz(data_list):
-    cache = {}
-    def coz(idx):
-        if not isinstance(idx, int) or idx < 0 or idx >= len(data_list):
-            return idx
-        if idx in cache:
-            return cache[idx]
+    if not isinstance(data_list, list) or not data_list:
+        return {}
+    n = len(data_list)
+    sonuclar = [None] * n
+    durum = [0] * n  # 0: yeni, 1: isleniyor, 2: bitti
+    yigin = [0]
+    while yigin:
+        idx = yigin[-1]
+        if not isinstance(idx, int) or idx < 0 or idx >= n:
+            yigin.pop()
+            continue
+        if durum[idx] == 2:
+            yigin.pop()
+            continue
         val = data_list[idx]
-        if isinstance(val, dict):
-            res = {}
-            cache[idx] = res
-            for k, v in val.items():
-                res[k] = coz(v)
-            return res
-        elif isinstance(val, list):
-            res = []
-            cache[idx] = res
-            for item in val:
-                res.append(coz(item))
-            return res
+        if durum[idx] == 0:
+            durum[idx] = 1
+            if isinstance(val, dict):
+                sonuclar[idx] = {}
+                for v in val.values():
+                    if isinstance(v, int) and 0 <= v < n and durum[v] == 0:
+                        yigin.append(v)
+            elif isinstance(val, list):
+                sonuclar[idx] = []
+                for v in val:
+                    if isinstance(v, int) and 0 <= v < n and durum[v] == 0:
+                        yigin.append(v)
+            else:
+                sonuclar[idx] = val
+                durum[idx] = 2
+                yigin.pop()
         else:
-            cache[idx] = val
-            return val
-    return coz(0)
-
+            if isinstance(val, dict):
+                d = sonuclar[idx]
+                for k, v in val.items():
+                    d[k] = sonuclar[v] if (isinstance(v, int) and 0 <= v < n) else v
+            elif isinstance(val, list):
+                lst = sonuclar[idx]
+                for v in val:
+                    lst.append(sonuclar[v] if (isinstance(v, int) and 0 <= v < n) else v)
+            durum[idx] = 2
+            yigin.pop()
+    return sonuclar[0]
 
 class KartKutusu(BoxLayout):
     def __init__(self, **kwargs):
@@ -267,8 +296,8 @@ class BeraberlikteIadeApp(App):
             for artis in range(1, 15):
                 aday = f"{on_ek}{num + artis}{son_ek}"
                 try:
-                    r = requests.get(f"{aday}/tr/sportsbook/__data.json", headers=HEADERS, timeout=6)
-                    if r.status_code == 200:
+                    st, _ = _android_http_get(f"{aday}/tr/sportsbook/__data.json", headers=HEADERS, timeout=6)
+                    if st == 200:
                         return self.domain_kaydet(aday)
                 except Exception as e:
                     continue
@@ -276,10 +305,10 @@ class BeraberlikteIadeApp(App):
 
     def _veri_cek(self, domain, yol):
         try:
-            r = requests.get(f"{domain}{yol}/__data.json", headers=HEADERS, timeout=12)
-            if r.status_code != 200:
+            st, metin = _android_http_get(f"{domain}{yol}/__data.json", headers=HEADERS, timeout=12)
+            if st != 200:
                 return None
-            ham = r.json()
+            ham = json.loads(metin)
             sonuclar = []
             for node in ham.get("nodes", []):
                 if node and node.get("type") == "data":
@@ -368,6 +397,7 @@ class BeraberlikteIadeApp(App):
 
     def _arka_plan_tara_ic(self):
         kayitli = self.domain_oku()
+        Clock.schedule_once(lambda dt: setattr(self.durum_lbl, "text", "1/4 Site adresi kontrol ediliyor..."))
         aktif = self._otomatik_domain_bul(kayitli)
         su_an = datetime.now(TR_TZ)
 
@@ -375,12 +405,14 @@ class BeraberlikteIadeApp(App):
             Clock.schedule_once(lambda *_: self._sonuclari_goster([], kayitli, su_an, hata=True))
             return
 
+        Clock.schedule_once(lambda dt: setattr(self.durum_lbl, "text", "2/4 Bulten verisi indiriliyor..."))
         veriler = []
         for yol in ["/tr/sportsbook/football/today", "/tr/sportsbook/football/tomorrow", "/tr/sportsbook/football"]:
             v = self._veri_cek(aktif, yol)
             if v:
                 veriler.extend(v)
 
+        Clock.schedule_once(lambda dt: setattr(self.durum_lbl, "text", "3/4 Maclar ve oranlar ayiklanıyor..."))
         ham_maclar = []
         self._maclari_topla(veriler, ham_maclar)
 
