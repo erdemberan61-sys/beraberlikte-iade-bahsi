@@ -43,7 +43,7 @@ jobs:
 
       - name: Build APK
         run: |
-          yes | buildozer android debug > build.log 2>&1 || (tail -n 60 build.log && exit 1)
+          yes | buildozer android debug > build.log 2>&1 || (grep -B 15 -A 5 "Buildozer failed" build.log || tail -n 80 build.log && exit 1)
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
