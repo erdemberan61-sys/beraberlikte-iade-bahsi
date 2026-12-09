@@ -1,3 +1,15 @@
+import urllib3
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+import requests as _req
+_orig_get = _req.Session.request
+def _patched_request(self, method, url, **kwargs):
+    kwargs.setdefault("verify", False)
+    kwargs.setdefault("timeout", 15)
+    headers = kwargs.setdefault("headers", {})
+    headers.setdefault("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+    return _orig_get(self, method, url, **kwargs)
+_req.Session.request = _patched_request
+
 import os
 import re
 import json
@@ -195,7 +207,7 @@ class BeraberlikteIadeApp(App):
             try:
                 with open(self.ayar_yolu, "r") as f:
                     return json.load(f).get("domain", "https://www.hepsibahis2524.com")
-            except Exception:
+            except Exception as e:
                 pass
         return "https://www.hepsibahis2524.com"
 
@@ -230,7 +242,7 @@ class BeraberlikteIadeApp(App):
             r = requests.get(f"{mevcut}/tr/sportsbook/__data.json", headers=HEADERS, timeout=8)
             if r.status_code == 200:
                 return mevcut
-        except Exception:
+        except Exception as e:
             pass
 
         m = re.search(r'(https?://(?:www\.)?hepsibahis)(\d+)(\.com)', mevcut)
@@ -242,7 +254,7 @@ class BeraberlikteIadeApp(App):
                     r = requests.get(f"{aday}/tr/sportsbook/__data.json", headers=HEADERS, timeout=6)
                     if r.status_code == 200:
                         return self.domain_kaydet(aday)
-                except Exception:
+                except Exception as e:
                     continue
         return None
 
@@ -257,7 +269,7 @@ class BeraberlikteIadeApp(App):
                 if node and node.get("type") == "data":
                     sonuclar.append(devalue_coz(node["data"]))
             return sonuclar
-        except Exception:
+        except Exception as e:
             return None
 
     def _maclari_topla(self, obj, liste):
@@ -339,7 +351,7 @@ class BeraberlikteIadeApp(App):
                 if dt > su_an:
                     m["_dt"] = dt
                     tekil[mid] = m
-            except Exception:
+            except Exception as e:
                 pass
 
         bulunanlar = []
@@ -374,7 +386,7 @@ class BeraberlikteIadeApp(App):
 
         if hata:
             lbl = Label(
-                text="Siteye ulaşılamadı.\nYukarıdaki kutuya yeni numarayı (örn: 2525) yazıp Güncelle'ye basın.",
+                text=f"Siteye ulaşılamadı ({type(e).__name__}: {str(e)[:80]}).\nYukarıdaki kutuya yeni numarayı (örn: 2525) yazıp Güncelle'ye basın.",
                 color=(0.98, 0.5, 0.5, 1),
                 halign="center",
                 size_hint_y=None,
