@@ -1,5 +1,6 @@
 import sys
-sys.setrecursionlimit(15000)
+import threading
+threading.stack_size(8 * 1024 * 1024)
 import sys
 
 import threading, traceback
@@ -288,24 +289,44 @@ class BeraberlikteIadeApp(App):
             return None
 
     def _maclari_topla(self, obj, liste):
-        if isinstance(obj, dict):
-            if obj.get("sport") == "Football" and "competitors" in obj and "startTime" in obj:
-                liste.append(obj)
-            for v in obj.values():
-                self._maclari_topla(v, liste)
-        elif isinstance(obj, list):
-            for item in obj:
-                self._maclari_topla(item, liste)
+        yigin = [obj]
+        gorulen = set()
+        while yigin:
+            cur = yigin.pop()
+            if isinstance(cur, dict):
+                oid = id(cur)
+                if oid in gorulen:
+                    continue
+                gorulen.add(oid)
+                if cur.get("sport") == "Football" and "competitors" in cur and "startTime" in cur:
+                    liste.append(cur)
+                yigin.extend(cur.values())
+            elif isinstance(cur, list):
+                oid = id(cur)
+                if oid in gorulen:
+                    continue
+                gorulen.add(oid)
+                yigin.extend(cur)
 
     def _marketleri_topla(self, obj, liste):
-        if isinstance(obj, dict):
-            if "outcomes" in obj and ("market" in obj or "type" in obj):
-                liste.append(obj)
-            for v in obj.values():
-                self._marketleri_topla(v, liste)
-        elif isinstance(obj, list):
-            for item in obj:
-                self._marketleri_topla(item, liste)
+        yigin = [obj]
+        gorulen = set()
+        while yigin:
+            cur = yigin.pop()
+            if isinstance(cur, dict):
+                oid = id(cur)
+                if oid in gorulen:
+                    continue
+                gorulen.add(oid)
+                if "outcomes" in cur and ("market" in cur or "type" in cur):
+                    liste.append(cur)
+                yigin.extend(cur.values())
+            elif isinstance(cur, list):
+                oid = id(cur)
+                if oid in gorulen:
+                    continue
+                gorulen.add(oid)
+                yigin.extend(cur)
 
     def _dnb_kontrol(self, market_listesi, ev, dep):
         uygun = {}
