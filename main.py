@@ -1,3 +1,18 @@
+import sys
+sys.setrecursionlimit(15000)
+import sys
+
+import threading, traceback
+from kivy.clock import Clock
+
+def _excepthook(exc_type, exc_value, exc_tb):
+    hata = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))[-400:]
+    print("KRITIK HATA:", hata)
+
+sys.excepthook = _excepthook
+if hasattr(threading, "excepthook"):
+    threading.excepthook = lambda args: _excepthook(args.exc_type, args.exc_value, args.exc_traceback)
+
 import urllib3
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 import requests as _req
@@ -324,6 +339,13 @@ class BeraberlikteIadeApp(App):
         return list(uygun.items())
 
     def _arka_plan_tara(self):
+        try:
+            self._arka_plan_tara_ic()
+        except Exception as e:
+            err_msg = f"Hata ({type(e).__name__}): {str(e)[:90]}"
+            Clock.schedule_once(lambda dt: setattr(self.durum_lbl, "text", err_msg))
+
+    def _arka_plan_tara_ic(self):
         kayitli = self.domain_oku()
         aktif = self._otomatik_domain_bul(kayitli)
         su_an = datetime.now(TR_TZ)
