@@ -39,11 +39,11 @@ jobs:
       - name: Install Buildozer and Cython
         run: |
           pip install --upgrade pip
-          pip install buildozer cython==0.29.36 virtualenv
+          pip install buildozer cython==3.0.11 virtualenv
 
       - name: Build APK
         run: |
-          yes | buildozer android debug > build.log 2>&1 || (grep -B 15 -A 5 "Buildozer failed" build.log || tail -n 80 build.log && exit 1)
+          yes | buildozer android debug > build.log 2>&1 || (grep -iE "error:|fatal:|exception:|failed|command failed" build.log | tail -n 45 && exit 1 && exit 1)
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
