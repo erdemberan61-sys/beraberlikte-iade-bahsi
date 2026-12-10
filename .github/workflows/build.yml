@@ -26,13 +26,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y git zip unzip python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev automake lbzip2 patch
 
+      - name: Cache Buildozer
+        uses: actions/cache@v4
+        with:
+          path: |
+            .buildozer
+            ~/.buildozer
+          key: buildozer-cp311-${{ hashFiles('buildozer.spec') }}
+
       - name: Pre-install Android SDK Build-Tools 34.0.0
         run: |
           mkdir -p ~/.buildozer/android/platform/android-sdk/cmdline-tools
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdline-tools.zip
-          unzip -q cmdline-tools.zip -d ~/.buildozer/android/platform/android-sdk/cmdline-tools
-          mv ~/.buildozer/android/platform/android-sdk/cmdline-tools/cmdline-tools ~/.buildozer/android/platform/android-sdk/cmdline-tools/latest
-          ln -s ~/.buildozer/android/platform/android-sdk/cmdline-tools/latest ~/.buildozer/android/platform/android-sdk/tools
+          if [ ! -d ~/.buildozer/android/platform/android-sdk/cmdline-tools/latest ]; then
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdline-tools.zip
+            unzip -q cmdline-tools.zip -d ~/.buildozer/android/platform/android-sdk/cmdline-tools
+            mv ~/.buildozer/android/platform/android-sdk/cmdline-tools/cmdline-tools ~/.buildozer/android/platform/android-sdk/cmdline-tools/latest
+            ln -sf ~/.buildozer/android/platform/android-sdk/cmdline-tools/latest ~/.buildozer/android/platform/android-sdk/tools
+          fi
           yes | ~/.buildozer/android/platform/android-sdk/tools/bin/sdkmanager --licenses >/dev/null 2>&1 || true
           ~/.buildozer/android/platform/android-sdk/tools/bin/sdkmanager "platform-tools" "platforms;android-33" "build-tools;34.0.0"
 
@@ -43,7 +53,7 @@ jobs:
 
       - name: Build APK
         run: |
-          CFLAGS="-Wno-int-conversion -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types" yes | buildozer android debug > build.log 2>&1 || (grep -iE "error:|fatal:|exception:|failed|command failed" build.log | tail -n 12 && exit 1 && exit 1)
+          CFLAGS="-Wno-int-conversion -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types" yes | buildozer android debug > build.log 2>&1 || (grep -iE "error:|fatal:|exception:|failed|command failed" build.log | tail -n 20 && exit 1)
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
