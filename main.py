@@ -19,71 +19,6 @@ Window.clearcolor = (0.06, 0.09, 0.16, 1)
 MIN_ORAN = 1.50
 TR_TZ = timezone(timedelta(hours=3))
 
-_JAVA_SINIFLAR = {}
-
-def _java_siniflari_hazirla():
-    if not _JAVA_SINIFLAR:
-        try:
-            from jnius import autoclass
-            _JAVA_SINIFLAR["URL"] = autoclass("java.net.URL")
-            _JAVA_SINIFLAR["BufferedReader"] = autoclass("java.io.BufferedReader")
-            _JAVA_SINIFLAR["InputStreamReader"] = autoclass("java.io.InputStreamReader")
-            _JAVA_SINIFLAR["StringBuilder"] = autoclass("java.lang.StringBuilder")
-        except Exception as e:
-            _JAVA_SINIFLAR["HATA"] = f"{type(e).__name__}: {e}"
-
-def android_http_get(url, referer="", cookie=""):
-    try:
-        _java_siniflari_hazirla()
-        if "HATA" in _JAVA_SINIFLAR:
-            return -1, _JAVA_SINIFLAR["HATA"], ""
-        from jnius import autoclass, cast
-        URL = _JAVA_SINIFLAR["URL"]
-        BufferedReader = _JAVA_SINIFLAR["BufferedReader"]
-        InputStreamReader = _JAVA_SINIFLAR["InputStreamReader"]
-        StringBuilder = _JAVA_SINIFLAR["StringBuilder"]
-
-        # Android sistem CookieHandler (otomatik cerez saklama ve gonderme)
-        CookieHandler = autoclass("java.net.CookieHandler")
-        if CookieHandler.getDefault() is None:
-            CookieManager = autoclass("java.net.CookieManager")
-            CookiePolicy = autoclass("java.net.CookiePolicy")
-            cm = CookieManager()
-            cm.setCookiePolicy(CookiePolicy.ACCEPT_ALL)
-            CookieHandler.setDefault(cm)
-
-        conn = cast("java.net.HttpURLConnection", URL(url).openConnection())
-        conn.setRequestMethod("GET")
-        conn.setConnectTimeout(10000)
-        conn.setReadTimeout(12000)
-        conn.setInstanceFollowRedirects(True)
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
-        conn.setRequestProperty("Accept", "application/json, text/plain, */*")
-        conn.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7")
-        conn.setRequestProperty("Sec-Ch-Ua", '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"')
-        conn.setRequestProperty("Sec-Ch-Ua-Mobile", "?1")
-        conn.setRequestProperty("Sec-Ch-Ua-Platform", '"Android"')
-        conn.setRequestProperty("Sec-Fetch-Dest", "empty")
-        conn.setRequestProperty("Sec-Fetch-Mode", "cors")
-        conn.setRequestProperty("Sec-Fetch-Site", "same-origin")
-        if referer:
-            conn.setRequestProperty("Referer", referer)
-
-        code = conn.getResponseCode()
-        stream = conn.getInputStream() if code < 400 else conn.getErrorStream()
-        if stream is None:
-            return code, "", ""
-        reader = BufferedReader(InputStreamReader(stream, "UTF-8"))
-        sb = StringBuilder()
-        line = reader.readLine()
-        while line is not None:
-            sb.append(line)
-            line = reader.readLine()
-        reader.close()
-        return code, str(sb.toString()), ""
-    except Exception as e:
-        return -1, f"{type(e).__name__}: {e}", ""
-
 def devalue_coz(data_list):
     if not isinstance(data_list, list) or not data_list:
         return {}
@@ -176,6 +111,8 @@ class BeraberlikteIadeApp(App):
     def build(self):
         self.title = "Beraberlikte Iade Bahsi"
         self.ayar_yolu = os.path.join(self.user_data_dir, "ayar_v3.json")
+        self.webview = None
+        self.tarama_aktif = False
 
         ana = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
 
@@ -206,8 +143,7 @@ class BeraberlikteIadeApp(App):
         scroll.add_widget(self.liste_alani)
         ana.add_widget(scroll)
 
-        _java_siniflari_hazirla()
-        Clock.schedule_once(lambda *_: self.taramayi_baslat(), 0.5)
+        Clock.schedule_once(lambda *_: self.taramayi_baslat(), 0.6)
         return ana
 
     def domain_oku(self):
@@ -241,9 +177,163 @@ class BeraberlikteIadeApp(App):
             self.taramayi_baslat()
 
     def taramayi_baslat(self):
-        self.durum_lbl.text = "Android ağ katmanı ile bağlanıyor..."
+        if self.tarama_aktif:
+            return
+        self.tarama_aktif = True
+        self.durum_lbl.text = "Chrome motoru ile bağlanıyor..."
         self.liste_alani.clear_widgets()
-        threading.Thread(target=self._arka_plan_tara, daemon=True).start()
+        domain = self.domain_oku()
+        try:
+            from jnius import autoclass
+            from android.runnable import run_on_ui_thread
+
+            @run_on_ui_thread
+            def _wv_baslat():
+                try:
+                    PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                    WebView = autoclass("android.webkit.WebView")
+                    WebViewClient = autoclass("android.webkit.WebViewClient")
+                    activity = PythonActivity.mActivity
+
+                    if self.webview is None:
+                        self.webview = WebView(activity)
+                        settings = self.webview.getSettings()
+                        settings.setJavaScriptEnabled(True)
+                        settings.setDomStorageEnabled(True)
+                        self.webview.setWebViewClient(WebViewClient())
+
+                    self.webview.loadUrl(f"{domain}/tr/sportsbook/football")
+                    Clock.schedule_once(lambda *_: self._js_veri_cek(domain, 1), 3.5)
+                except Exception as e:
+                    self.tarama_aktif = False
+                    err = f"WebView Hatası: {e}"
+                    Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=err))
+
+            _wv_baslat()
+        except Exception as e:
+            self.tarama_aktif = False
+            self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"Başlatma Hatası: {e}")
+
+    def _js_veri_cek(self, domain, deneme):
+        try:
+            from android.runnable import run_on_ui_thread
+
+            js_kodu = """
+            (function() {
+                if (window.__dnb_sonuc) return window.__dnb_sonuc;
+                if (!window.__dnb_basladi) {
+                    window.__dnb_basladi = true;
+                    Promise.all([
+                        fetch('/tr/sportsbook/football/today/__data.json').then(r => r.ok ? r.text() : ''),
+                        fetch('/tr/sportsbook/football/tomorrow/__data.json').then(r => r.ok ? r.text() : '')
+                    ]).then(arr => {
+                        window.__dnb_sonuc = JSON.stringify({ok: true, d1: arr[0], d2: arr[1]});
+                    }).catch(err => {
+                        window.__dnb_sonuc = JSON.stringify({ok: false, err: String(err)});
+                    });
+                }
+                return "BEKLIYOR";
+            })();
+            """
+
+            @run_on_ui_thread
+            def _eval():
+                if self.webview is not None:
+                    self.webview.evaluateJavascript(js_kodu, None)
+                    # Sonucu bir sonraki tikte oku
+                    self.webview.evaluateJavascript(
+                        "(function(){ return window.__dnb_sonuc || 'BEKLIYOR'; })();",
+                        self._js_callback_olustur(domain, deneme)
+                    )
+
+            _eval()
+        except Exception as e:
+            self.tarama_aktif = False
+            self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"JS Hatası: {e}")
+
+    def _js_callback_olustur(self, domain, deneme):
+        from jnius import PythonJavaClass, java_method
+
+        outer = self
+
+        class ValueCallback(PythonJavaClass):
+            __javainterfaces__ = ["android/webkit/ValueCallback"]
+            __javacontext__ = "app"
+
+            @java_method("(Ljava/lang/Object;)V")
+            def onReceiveValue(self, value):
+                val_str = str(value) if value is not None else ""
+                if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
+                    if deneme < 8:
+                        Clock.schedule_once(lambda *_: outer._js_veri_cek(domain, deneme + 1), 1.5)
+                    else:
+                        outer.tarama_aktif = False
+                        Clock.schedule_once(lambda *_: outer._sonuclari_goster([], domain, datetime.now(TR_TZ), hata="Zaman aşımı (Cloudflare/Ağ)"))
+                    return
+
+                outer.tarama_aktif = False
+                threading.Thread(target=outer._json_isle_arka_plan, args=(val_str, domain), daemon=True).start()
+
+        self._son_cb = ValueCallback()
+        return self._son_cb
+
+    def _json_isle_arka_plan(self, ham_js_str, domain):
+        su_an = datetime.now(TR_TZ)
+        try:
+            # evaluateJavascript JSON stringini cift tirnakli kacisli dondurur
+            cozulen_str = json.loads(ham_js_str)
+            paket = json.loads(cozulen_str) if isinstance(cozulen_str, str) else cozulen_str
+
+            if not paket.get("ok"):
+                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=f"Fetch Hatası: {paket.get('err')}"))
+                return
+
+            veriler = []
+            for metin in [paket.get("d1", ""), paket.get("d2", "")]:
+                if metin:
+                    ham = json.loads(metin)
+                    for node in ham.get("nodes", []):
+                        if node and node.get("type") == "data":
+                            veriler.append(devalue_coz(node["data"]))
+
+            if not veriler:
+                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata="Bülten boş döndü (Adresi kontrol edin)"))
+                return
+
+            ham_maclar = self._iteratif_topla(veriler, lambda d: d.get("sport") == "Football" and "competitors" in d and "startTime" in d)
+            bulunanlar = []
+            gorulen_id = set()
+
+            for mac in ham_maclar:
+                mid = mac.get("id")
+                if mid in gorulen_id:
+                    continue
+                gorulen_id.add(mid)
+
+                comps = mac.get("competitors") or []
+                if len(comps) < 2:
+                    continue
+                ev = comps[0].get("name", "Ev")
+                dep = comps[1].get("name", "Deplasman")
+
+                st_str = str(mac.get("startTime", ""))
+                try:
+                    dt_mac = datetime.fromisoformat(st_str.replace("Z", "+00:00")).astimezone(TR_TZ)
+                    if dt_mac < su_an:
+                        continue
+                    saat_str = dt_mac.strftime("%d.%m %H:%M")
+                except Exception:
+                    saat_str = st_str[:16]
+
+                marketler = self._iteratif_topla(mac, lambda d: "outcomes" in d and ("market" in d or "type" in d))
+                secimler = self._dnb_kontrol(marketler, ev, dep)
+                if secimler:
+                    bulunanlar.append({"mac": f"{ev} - {dep}", "saat": saat_str, "secimler": secimler})
+
+            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar, domain, su_an, toplam_mac=len(gorulen_id)))
+        except Exception as e:
+            err = f"Veri İşleme Hatası: {type(e).__name__}"
+            Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
 
     def _iteratif_topla(self, kok, kosul_fn):
         sonuc = []
@@ -295,62 +385,6 @@ class BeraberlikteIadeApp(App):
                             etiket = val
                         uygun[etiket] = oran
         return list(uygun.items())
-
-    def _arka_plan_tara(self):
-        domain = self.domain_oku()
-        su_an = datetime.now(TR_TZ)
-        ref = f"{domain}/tr/sportsbook/football"
-        try:
-            _, _, cerez = android_http_get(ref, referer=domain)
-            veriler = []
-            son_kod = 0
-            for yol in ["/tr/sportsbook/football/today", "/tr/sportsbook/football/tomorrow"]:
-                kod, metin, _ = android_http_get(f"{domain}{yol}/__data.json", referer=ref, cookie=cerez)
-                son_kod = f"{kod} ({metin[:70]})" if kod == -1 else kod
-                if kod == 200 and metin:
-                    ham = json.loads(metin)
-                    for node in ham.get("nodes", []):
-                        if node and node.get("type") == "data":
-                            veriler.append(devalue_coz(node["data"]))
-
-            if not veriler:
-                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=f"Veri alınamadı (HTTP {son_kod})"))
-                return
-
-            ham_maclar = self._iteratif_topla(veriler, lambda d: d.get("sport") == "Football" and "competitors" in d and "startTime" in d)
-            bulunanlar = []
-            gorulen_id = set()
-
-            for mac in ham_maclar:
-                mid = mac.get("id")
-                if mid in gorulen_id:
-                    continue
-                gorulen_id.add(mid)
-
-                comps = mac.get("competitors") or []
-                if len(comps) < 2:
-                    continue
-                ev = comps[0].get("name", "Ev")
-                dep = comps[1].get("name", "Deplasman")
-
-                st_str = str(mac.get("startTime", ""))
-                try:
-                    dt_mac = datetime.fromisoformat(st_str.replace("Z", "+00:00")).astimezone(TR_TZ)
-                    if dt_mac < su_an:
-                        continue
-                    saat_str = dt_mac.strftime("%d.%m %H:%M")
-                except Exception:
-                    saat_str = st_str[:16]
-
-                marketler = self._iteratif_topla(mac, lambda d: "outcomes" in d and ("market" in d or "type" in d))
-                secimler = self._dnb_kontrol(marketler, ev, dep)
-                if secimler:
-                    bulunanlar.append({"mac": f"{ev} - {dep}", "saat": saat_str, "secimler": secimler})
-
-            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar, domain, su_an, toplam_mac=len(gorulen_id)))
-        except Exception as e:
-            err = f"Hata: {type(e).__name__} - {str(e)[:60]}"
-            Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
 
     def _sonuclari_goster(self, bulunanlar, domain, su_an, hata=None, toplam_mac=0):
         self.liste_alani.clear_widgets()
