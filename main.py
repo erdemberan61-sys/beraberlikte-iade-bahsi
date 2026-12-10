@@ -209,7 +209,7 @@ class BeraberlikteIadeApp(App):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Bülten alınıyor..."
+        self.durum_lbl.text = "Tüm futbol bülteni alınıyor..."
         self.liste_alani.clear_widgets()
         domain = self.domain_oku()
         try:
@@ -258,10 +258,11 @@ class BeraberlikteIadeApp(App):
                 if (!window.__dnb_bulten_basladi) {
                     window.__dnb_bulten_basladi = true;
                     Promise.all([
+                        fetch('/tr/sportsbook/football/__data.json').then(r => r.ok ? r.text() : ''),
                         fetch('/tr/sportsbook/football/today/__data.json').then(r => r.ok ? r.text() : ''),
                         fetch('/tr/sportsbook/football/tomorrow/__data.json').then(r => r.ok ? r.text() : '')
                     ]).then(arr => {
-                        window.__dnb_bulten = JSON.stringify({ok: true, d1: arr[0], d2: arr[1]});
+                        window.__dnb_bulten = JSON.stringify({ok: true, d0: arr[0], d1: arr[1], d2: arr[2]});
                     }).catch(err => {
                         window.__dnb_bulten = JSON.stringify({ok: false, err: String(err)});
                     });
@@ -320,7 +321,7 @@ class BeraberlikteIadeApp(App):
                 return
 
             veriler = []
-            for metin in [paket.get("d1", ""), paket.get("d2", "")]:
+            for metin in [paket.get("d0", ""), paket.get("d1", ""), paket.get("d2", "")]:
                 if metin:
                     ham = json.loads(metin)
                     for node in ham.get("nodes", []):
@@ -356,7 +357,6 @@ class BeraberlikteIadeApp(App):
 
                 mac_adaylari.append({"id": mid, "ev": ev, "dep": dep, "tarih": tarih_str, "saat": saat_str, "ts": ts})
 
-            # Başlama saatine göre en yakından uzağa sırala
             mac_adaylari.sort(key=lambda x: x["ts"])
 
             if not mac_adaylari:
@@ -364,8 +364,7 @@ class BeraberlikteIadeApp(App):
                 Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, toplam_mac=0))
                 return
 
-            # İki tarafı da > 1.50 olan en yakın 3 maçı bulmak için ilk 30 yaklaşan maçı tara
-            aday_alt_kume = mac_adaylari[:30]
+            aday_alt_kume = mac_adaylari[:150]
             Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, aday_alt_kume, len(mac_adaylari), 1))
         except Exception as e:
             self.tarama_aktif = False
@@ -376,7 +375,7 @@ class BeraberlikteIadeApp(App):
         try:
             from android.runnable import run_on_ui_thread
             ids_json = json.dumps([m["id"] for m in mac_adaylari])
-            self.durum_lbl.text = "En yakın dengeli Beraberlikte İade maçları taranıyor..."
+            self.durum_lbl.text = f"Bültendeki {len(mac_adaylari)} yaklaşan maç taranıyor..."
 
             js_fixture = f"""
             (function() {{
@@ -386,8 +385,8 @@ class BeraberlikteIadeApp(App):
                     const ids = {ids_json};
                     (async () => {{
                         const out = {{}};
-                        for (let i = 0; i < ids.length; i += 6) {{
-                            const grup = ids.slice(i, i + 6);
+                        for (let i = 0; i < ids.length; i += 10) {{
+                            const grup = ids.slice(i, i + 10);
                             await Promise.all(grup.map(async (id) => {{
                                 try {{
                                     const r = await fetch('/tr/sportsbook/fixture/' + id + '/__data.json');
@@ -428,7 +427,7 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 25:
+                    if deneme < 45:
                         Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, toplam_bulten, deneme + 1), 1.0)
                     else:
                         outer.tarama_aktif = False
@@ -524,7 +523,6 @@ class BeraberlikteIadeApp(App):
                         anahtar = ("Seçim", val)
                     tum_taraflar[anahtar] = oran
 
-        # İki tarafın birden oranı 1.50'nin üzerinde değilse maçı tamamen ele
         if len(tum_taraflar) < 2 or not all(oran > MIN_ORAN for oran in tum_taraflar.values()):
             return []
 
@@ -541,7 +539,7 @@ class BeraberlikteIadeApp(App):
             self.liste_alani.add_widget(Label(text=f"{hata}\nAdresi kontrol edip Yenile'ye basın.", color=(0.97, 0.44, 0.44, 1), halign="center", size_hint_y=None, height=dp(80)))
             return
 
-        self.durum_lbl.text = f"{temiz_domain} • En yakın {len(bulunanlar)} maç • Sorgu: {saat}"
+        self.durum_lbl.text = f"{temiz_domain} • {toplam_mac} maçtan en yakın {len(bulunanlar)} • {saat}"
 
         if not bulunanlar:
             self.liste_alani.add_widget(Label(text="İki tarafı da > 1.50 olan yaklaşan maç bulunamadı.", color=(0.58, 0.64, 0.72, 1), halign="center", size_hint_y=None, height=dp(80)))
