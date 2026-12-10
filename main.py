@@ -209,7 +209,7 @@ class BeraberlikteIadeApp(App):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Tüm futbol bülteni alınıyor..."
+        self.durum_lbl.text = "Tüm ligler ve futbol bülteni alınıyor..."
         self.liste_alani.clear_widgets()
         domain = self.domain_oku()
         try:
@@ -237,7 +237,7 @@ class BeraberlikteIadeApp(App):
                         )
 
                     self.webview.loadUrl(f"{domain}/tr/sportsbook/football")
-                    Clock.schedule_once(lambda *_: self._js_bulten_cek(domain, 1), 3.0)
+                    Clock.schedule_once(lambda *_: self._js_bulten_cek(domain, 1), 3.5)
                 except Exception as e:
                     self.tarama_aktif = False
                     err = f"WebView Hatası: {e}"
@@ -257,15 +257,37 @@ class BeraberlikteIadeApp(App):
                 if (window.__dnb_bulten) return window.__dnb_bulten;
                 if (!window.__dnb_bulten_basladi) {
                     window.__dnb_bulten_basladi = true;
-                    Promise.all([
-                        fetch('/tr/sportsbook/football/__data.json').then(r => r.ok ? r.text() : ''),
-                        fetch('/tr/sportsbook/football/today/__data.json').then(r => r.ok ? r.text() : ''),
-                        fetch('/tr/sportsbook/football/tomorrow/__data.json').then(r => r.ok ? r.text() : '')
-                    ]).then(arr => {
-                        window.__dnb_bulten = JSON.stringify({ok: true, d0: arr[0], d1: arr[1], d2: arr[2]});
-                    }).catch(err => {
-                        window.__dnb_bulten = JSON.stringify({ok: false, err: String(err)});
-                    });
+                    (async () => {
+                        try {
+                            const yollar = new Set([
+                                '/tr/sportsbook/football/__data.json',
+                                '/tr/sportsbook/football/today/__data.json',
+                                '/tr/sportsbook/football/tomorrow/__data.json',
+                                '/tr/sportsbook/football/upcoming/__data.json'
+                            ]);
+                            document.querySelectorAll('a[href*="/tr/sportsbook/football/"]').forEach(a => {
+                                try {
+                                    const u = new URL(a.href, location.origin);
+                                    let p = u.pathname.replace(/\\/+$/, '');
+                                    if (p.startsWith('/tr/sportsbook/football/') && !p.includes('/fixture/') && !p.includes('/live')) {
+                                        yollar.add(p + '/__data.json');
+                                    }
+                                } catch (e) {}
+                            });
+                            const liste = Array.from(yollar).slice(0, 60);
+                            const sonuclar = [];
+                            for (let i = 0; i < liste.length; i += 8) {
+                                const grup = liste.slice(i, i + 8);
+                                const parcalar = await Promise.all(grup.map(url =>
+                                    fetch(url).then(r => r.ok ? r.text() : '').catch(() => '')
+                                ));
+                                parcalar.forEach(t => { if (t) sonuclar.push(t); });
+                            }
+                            window.__dnb_bulten = JSON.stringify({ok: true, d_list: sonuclar, yol_sayisi: liste.length});
+                        } catch (err) {
+                            window.__dnb_bulten = JSON.stringify({ok: false, err: String(err)});
+                        }
+                    })();
                 }
                 return "BEKLIYOR";
             })();
@@ -297,7 +319,7 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 8:
+                    if deneme < 16:
                         Clock.schedule_once(lambda *_: outer._js_bulten_cek(domain, deneme + 1), 1.5)
                     else:
                         outer.tarama_aktif = False
@@ -321,12 +343,15 @@ class BeraberlikteIadeApp(App):
                 return
 
             veriler = []
-            for metin in [paket.get("d0", ""), paket.get("d1", ""), paket.get("d2", "")]:
+            for metin in paket.get("d_list", []):
                 if metin:
-                    ham = json.loads(metin)
-                    for node in ham.get("nodes", []):
-                        if node and node.get("type") == "data":
-                            veriler.append(devalue_coz(node["data"]))
+                    try:
+                        ham = json.loads(metin)
+                        for node in ham.get("nodes", []):
+                            if node and node.get("type") == "data":
+                                veriler.append(devalue_coz(node["data"]))
+                    except Exception:
+                        continue
 
             ham_maclar = self._iteratif_topla(veriler, lambda d: d.get("sport") == "Football" and "competitors" in d and "startTime" in d)
             mac_adaylari = []
@@ -375,7 +400,7 @@ class BeraberlikteIadeApp(App):
         try:
             from android.runnable import run_on_ui_thread
             ids_json = json.dumps([m["id"] for m in mac_adaylari])
-            self.durum_lbl.text = f"Bültendeki {len(mac_adaylari)} yaklaşan maç taranıyor..."
+            self.durum_lbl.text = f"{toplam_bulten} maç bulundu, en yakın {len(mac_adaylari)} maç taranıyor..."
 
             js_fixture = f"""
             (function() {{
@@ -385,8 +410,8 @@ class BeraberlikteIadeApp(App):
                     const ids = {ids_json};
                     (async () => {{
                         const out = {{}};
-                        for (let i = 0; i < ids.length; i += 10) {{
-                            const grup = ids.slice(i, i + 10);
+                        for (let i = 0; i < ids.length; i += 12) {{
+                            const grup = ids.slice(i, i + 12);
                             await Promise.all(grup.map(async (id) => {{
                                 try {{
                                     const r = await fetch('/tr/sportsbook/fixture/' + id + '/__data.json');
@@ -427,7 +452,7 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 45:
+                    if deneme < 50:
                         Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, toplam_bulten, deneme + 1), 1.0)
                     else:
                         outer.tarama_aktif = False
