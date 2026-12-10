@@ -19,13 +19,28 @@ Window.clearcolor = (0.06, 0.09, 0.16, 1)
 MIN_ORAN = 1.50
 TR_TZ = timezone(timedelta(hours=3))
 
+_JAVA_SINIFLAR = {}
+
+def _java_siniflari_hazirla():
+    if not _JAVA_SINIFLAR:
+        try:
+            from jnius import autoclass
+            _JAVA_SINIFLAR["URL"] = autoclass("java.net.URL")
+            _JAVA_SINIFLAR["BufferedReader"] = autoclass("java.io.BufferedReader")
+            _JAVA_SINIFLAR["InputStreamReader"] = autoclass("java.io.InputStreamReader")
+            _JAVA_SINIFLAR["StringBuilder"] = autoclass("java.lang.StringBuilder")
+        except Exception as e:
+            _JAVA_SINIFLAR["HATA"] = f"{type(e).__name__}: {e}"
+
 def android_http_get(url, referer="", cookie=""):
     try:
-        from jnius import autoclass
-        URL = autoclass("java.net.URL")
-        BufferedReader = autoclass("java.io.BufferedReader")
-        InputStreamReader = autoclass("java.io.InputStreamReader")
-        StringBuilder = autoclass("java.lang.StringBuilder")
+        _java_siniflari_hazirla()
+        if "HATA" in _JAVA_SINIFLAR:
+            return -1, _JAVA_SINIFLAR["HATA"], ""
+        URL = _JAVA_SINIFLAR["URL"]
+        BufferedReader = _JAVA_SINIFLAR["BufferedReader"]
+        InputStreamReader = _JAVA_SINIFLAR["InputStreamReader"]
+        StringBuilder = _JAVA_SINIFLAR["StringBuilder"]
 
         conn = URL(url).openConnection()
         conn.setRequestMethod("GET")
@@ -189,6 +204,7 @@ class BeraberlikteIadeApp(App):
         scroll.add_widget(self.liste_alani)
         ana.add_widget(scroll)
 
+        _java_siniflari_hazirla()
         Clock.schedule_once(lambda *_: self.taramayi_baslat(), 0.5)
         return ana
 
@@ -288,7 +304,7 @@ class BeraberlikteIadeApp(App):
             son_kod = 0
             for yol in ["/tr/sportsbook/football/today", "/tr/sportsbook/football/tomorrow"]:
                 kod, metin, _ = android_http_get(f"{domain}{yol}/__data.json", referer=ref, cookie=cerez)
-                son_kod = kod
+                son_kod = f"{kod} ({metin[:70]})" if kod == -1 else kod
                 if kod == 200 and metin:
                     ham = json.loads(metin)
                     for node in ham.get("nodes", []):
