@@ -280,7 +280,7 @@ class BeraberlikteIadeApp(App):
     def taramayi_baslat(self):
         self.durum_lbl.text = "Hepsibahis bülteni taranıyor, lütfen bekleyin..."
         self.liste_alani.clear_widgets()
-        threading.Thread(target=self._arka_plan_tara, daemon=True).start()
+        Clock.schedule_once(lambda dt: self._arka_plan_tara(), 0.2)
 
     def _otomatik_domain_bul(self, mevcut):
         try:
