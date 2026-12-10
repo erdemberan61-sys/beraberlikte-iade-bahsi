@@ -1,4 +1,5 @@
 [app]
+icon.filename = %(source.dir)s/icon.png
 title = Beraberlikte Iade Bahsi
 package.name = beraberlikteiade
 package.domain = com.erdem.bahis
