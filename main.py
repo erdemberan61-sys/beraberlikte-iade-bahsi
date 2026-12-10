@@ -1,12 +1,7 @@
 import os
-import re
 import json
 import threading
-import urllib3
-import requests
 from datetime import datetime, timezone, timedelta
-
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -24,17 +19,53 @@ Window.clearcolor = (0.06, 0.09, 0.16, 1)
 MIN_ORAN = 1.50
 TR_TZ = timezone(timedelta(hours=3))
 
-CHROME_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
-    "Accept": "application/json, text/plain, */*",
-    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Sec-Ch-Ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
-    "Sec-Ch-Ua-Mobile": "?1",
-    "Sec-Ch-Ua-Platform": '"Android"',
-    "Sec-Fetch-Dest": "empty",
-    "Sec-Fetch-Mode": "cors",
-    "Sec-Fetch-Site": "same-origin"
-}
+def android_http_get(url, referer="", cookie=""):
+    try:
+        from jnius import autoclass
+        URL = autoclass("java.net.URL")
+        BufferedReader = autoclass("java.io.BufferedReader")
+        InputStreamReader = autoclass("java.io.InputStreamReader")
+        StringBuilder = autoclass("java.lang.StringBuilder")
+
+        conn = URL(url).openConnection()
+        conn.setRequestMethod("GET")
+        conn.setConnectTimeout(10000)
+        conn.setReadTimeout(12000)
+        conn.setInstanceFollowRedirects(True)
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+        conn.setRequestProperty("Accept", "application/json, text/plain, */*")
+        conn.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9")
+        if referer:
+            conn.setRequestProperty("Referer", referer)
+        if cookie:
+            conn.setRequestProperty("Cookie", cookie)
+
+        code = conn.getResponseCode()
+        set_cookie = ""
+        try:
+            headers = conn.getHeaderFields()
+            sc_list = headers.get("Set-Cookie")
+            if sc_list is not None:
+                cerezler = []
+                for i in range(sc_list.size()):
+                    cerezler.append(str(sc_list.get(i)).split(";")[0])
+                set_cookie = "; ".join(cerezler)
+        except Exception:
+            pass
+
+        stream = conn.getInputStream() if code < 400 else conn.getErrorStream()
+        if stream is None:
+            return code, "", set_cookie
+        reader = BufferedReader(InputStreamReader(stream, "UTF-8"))
+        sb = StringBuilder()
+        line = reader.readLine()
+        while line is not None:
+            sb.append(line)
+            line = reader.readLine()
+        reader.close()
+        return code, str(sb.toString()), set_cookie
+    except Exception as e:
+        return -1, str(e), ""
 
 def devalue_coz(data_list):
     if not isinstance(data_list, list) or not data_list:
@@ -127,7 +158,7 @@ class OranSatiri(BoxLayout):
 class BeraberlikteIadeApp(App):
     def build(self):
         self.title = "Beraberlikte Iade Bahsi"
-        self.ayar_yolu = os.path.join(self.user_data_dir, "ayar_v2.json")
+        self.ayar_yolu = os.path.join(self.user_data_dir, "ayar_v3.json")
 
         ana = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
 
@@ -149,7 +180,7 @@ class BeraberlikteIadeApp(App):
         adres_bar.add_widget(btn_adres)
         ana.add_widget(adres_bar)
 
-        self.durum_lbl = Label(text="Hazır. Taranıyor...", size_hint_y=None, height=dp(26), font_size="12sp", color=(0.58, 0.64, 0.72, 1))
+        self.durum_lbl = Label(text="Hazır.", size_hint_y=None, height=dp(26), font_size="12sp", color=(0.58, 0.64, 0.72, 1))
         ana.add_widget(self.durum_lbl)
 
         scroll = ScrollView()
@@ -192,10 +223,9 @@ class BeraberlikteIadeApp(App):
             self.taramayi_baslat()
 
     def taramayi_baslat(self):
-        self.durum_lbl.text = "Arka planda bağlanıyor..."
+        self.durum_lbl.text = "Android ağ katmanı ile bağlanıyor..."
         self.liste_alani.clear_widgets()
-        t = threading.Thread(target=self._arka_plan_tara, daemon=True)
-        t.start()
+        threading.Thread(target=self._arka_plan_tara, daemon=True).start()
 
     def _iteratif_topla(self, kok, kosul_fn):
         sonuc = []
@@ -251,24 +281,22 @@ class BeraberlikteIadeApp(App):
     def _arka_plan_tara(self):
         domain = self.domain_oku()
         su_an = datetime.now(TR_TZ)
+        ref = f"{domain}/tr/sportsbook/football"
         try:
-            s = requests.Session()
-            s.verify = False
-            s.headers.update(CHROME_HEADERS)
-            s.headers["Referer"] = f"{domain}/tr/sportsbook/football"
-            s.get(f"{domain}/tr/sportsbook/football", timeout=10)
-
+            _, _, cerez = android_http_get(ref, referer=domain)
             veriler = []
+            son_kod = 0
             for yol in ["/tr/sportsbook/football/today", "/tr/sportsbook/football/tomorrow"]:
-                r = s.get(f"{domain}{yol}/__data.json", timeout=12)
-                if r.status_code == 200:
-                    ham = r.json()
+                kod, metin, _ = android_http_get(f"{domain}{yol}/__data.json", referer=ref, cookie=cerez)
+                son_kod = kod
+                if kod == 200 and metin:
+                    ham = json.loads(metin)
                     for node in ham.get("nodes", []):
                         if node and node.get("type") == "data":
                             veriler.append(devalue_coz(node["data"]))
 
             if not veriler:
-                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata="Veri alınamadı (HTTP/JSON)"))
+                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=f"Veri alınamadı (HTTP {son_kod})"))
                 return
 
             ham_maclar = self._iteratif_topla(veriler, lambda d: d.get("sport") == "Football" and "competitors" in d and "startTime" in d)
@@ -303,7 +331,7 @@ class BeraberlikteIadeApp(App):
 
             Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar, domain, su_an, toplam_mac=len(gorulen_id)))
         except Exception as e:
-            err = f"Hata: {type(e).__name__}"
+            err = f"Hata: {type(e).__name__} - {str(e)[:60]}"
             Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
 
     def _sonuclari_goster(self, bulunanlar, domain, su_an, hata=None, toplam_mac=0):

@@ -5,7 +5,7 @@ package.domain = com.erdem.bahis
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json
 version = 1.0
-requirements = python3,kivy==2.3.1,pyjnius,requests==2.31.0,urllib3==2.0.7,certifi,idna,charset-normalizer==3.3.2
+requirements = python3,kivy==2.3.1,pyjnius
 orientation = portrait
 fullscreen = 0
 android.permissions = INTERNET,ACCESS_NETWORK_STATE
