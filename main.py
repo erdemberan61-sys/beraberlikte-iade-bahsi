@@ -66,12 +66,12 @@ class KartKutusu(BoxLayout):
         super().__init__(**kwargs)
         self.orientation = "vertical"
         self.padding = dp(14)
-        self.spacing = dp(8)
+        self.spacing = dp(10)
         self.size_hint_y = None
         self.bind(minimum_height=self.setter("height"))
         with self.canvas.before:
             Color(0.12, 0.16, 0.23, 1)
-            self.rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(12)])
+            self.rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
         self.bind(pos=self._guncelle, size=self._guncelle)
 
     def _guncelle(self, *args):
@@ -79,33 +79,61 @@ class KartKutusu(BoxLayout):
         self.rect.size = self.size
 
 class OranSatiri(BoxLayout):
-    def __init__(self, etiket, oran, **kwargs):
+    def __init__(self, taraf, takim, oran, **kwargs):
         super().__init__(**kwargs)
         self.orientation = "horizontal"
-        self.padding = [dp(12), dp(10)]
+        self.padding = [dp(14), dp(10)]
+        self.spacing = dp(8)
         self.size_hint_y = None
-        self.height = dp(42)
+        self.height = dp(56)
+
         with self.canvas.before:
-            Color(0.06, 0.09, 0.16, 1)
-            self.rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(8)])
+            Color(0.07, 0.10, 0.17, 1)
+            self.rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
             Color(0.13, 0.77, 0.37, 1)
-            self.sol_serit = RoundedRectangle(pos=self.pos, size=(dp(4), self.height), radius=[dp(2)])
+            self.sol_serit = RoundedRectangle(pos=self.pos, size=(dp(5), self.height), radius=[dp(2)])
         self.bind(pos=self._guncelle, size=self._guncelle)
 
-        lbl_takim = Label(text=etiket, halign="left", valign="middle", color=(0.9, 0.93, 0.96, 1), font_size="14sp")
+        sol_kutu = BoxLayout(orientation="vertical", spacing=dp(2))
+        lbl_ust = Label(
+            text=f"Beraberlikte İade • {taraf}",
+            halign="left", valign="middle",
+            color=(0.58, 0.68, 0.82, 1),
+            font_size="11sp", size_hint_y=None, height=dp(16)
+        )
+        lbl_ust.bind(size=lbl_ust.setter("text_size"))
+
+        lbl_takim = Label(
+            text=takim,
+            halign="left", valign="middle",
+            bold=True,
+            color=(0.95, 0.97, 1.0, 1),
+            font_size="14sp",
+            shorten=True, shorten_from="right"
+        )
         lbl_takim.bind(size=lbl_takim.setter("text_size"))
 
-        lbl_oran = Label(text=f"{oran:.2f}", halign="right", valign="middle", bold=True, color=(0.29, 0.87, 0.50, 1), font_size="16sp", size_hint_x=0.3)
+        sol_kutu.add_widget(lbl_ust)
+        sol_kutu.add_widget(lbl_takim)
+
+        lbl_oran = Label(
+            text=f"{oran:.2f}",
+            halign="right", valign="middle",
+            bold=True,
+            color=(0.29, 0.87, 0.50, 1),
+            font_size="18sp",
+            size_hint_x=None, width=dp(68)
+        )
         lbl_oran.bind(size=lbl_oran.setter("text_size"))
 
-        self.add_widget(lbl_takim)
+        self.add_widget(sol_kutu)
         self.add_widget(lbl_oran)
 
     def _guncelle(self, *args):
         self.rect.pos = self.pos
         self.rect.size = self.size
         self.sol_serit.pos = self.pos
-        self.sol_serit.size = (dp(4), self.height)
+        self.sol_serit.size = (dp(5), self.height)
 
 class BeraberlikteIadeApp(App):
     def build(self):
@@ -134,7 +162,8 @@ class BeraberlikteIadeApp(App):
         adres_bar.add_widget(btn_adres)
         ana.add_widget(adres_bar)
 
-        self.durum_lbl = Label(text="Hazır.", size_hint_y=None, height=dp(26), font_size="12sp", color=(0.58, 0.64, 0.72, 1))
+        self.durum_lbl = Label(text="Hazır.", size_hint_y=None, height=dp(24), font_size="12sp", color=(0.58, 0.64, 0.72, 1), halign="left", valign="middle")
+        self.durum_lbl.bind(size=self.durum_lbl.setter("text_size"))
         ana.add_widget(self.durum_lbl)
 
         scroll = ScrollView()
@@ -180,7 +209,7 @@ class BeraberlikteIadeApp(App):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Chrome motoru ile bülten alınıyor..."
+        self.durum_lbl.text = "Bülten alınıyor..."
         self.liste_alani.clear_widgets()
         domain = self.domain_oku()
         try:
@@ -201,6 +230,11 @@ class BeraberlikteIadeApp(App):
                         settings.setJavaScriptEnabled(True)
                         settings.setDomStorageEnabled(True)
                         self.webview.setWebViewClient(WebViewClient())
+                    else:
+                        self.webview.evaluateJavascript(
+                            "window.__dnb_bulten=null;window.__dnb_bulten_basladi=false;window.__dnb_detaylar=null;window.__dnb_detay_basladi=false;",
+                            None
+                        )
 
                     self.webview.loadUrl(f"{domain}/tr/sportsbook/football")
                     Clock.schedule_once(lambda *_: self._js_bulten_cek(domain, 1), 3.0)
@@ -314,28 +348,35 @@ class BeraberlikteIadeApp(App):
                     dt_mac = datetime.fromisoformat(st_str.replace("Z", "+00:00")).astimezone(TR_TZ)
                     if dt_mac < su_an:
                         continue
-                    saat_str = dt_mac.strftime("%d.%m %H:%M")
+                    ts = dt_mac.timestamp()
+                    tarih_str = dt_mac.strftime("%d.%m.%Y")
+                    saat_str = dt_mac.strftime("%H:%M")
                 except Exception:
-                    saat_str = st_str[:16]
+                    continue
 
-                mac_adaylari.append({"id": mid, "ev": ev, "dep": dep, "saat": saat_str})
+                mac_adaylari.append({"id": mid, "ev": ev, "dep": dep, "tarih": tarih_str, "saat": saat_str, "ts": ts})
+
+            # Başlama saatine göre en yakından uzağa sırala
+            mac_adaylari.sort(key=lambda x: x["ts"])
 
             if not mac_adaylari:
                 self.tarama_aktif = False
                 Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, toplam_mac=0))
                 return
 
-            Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, mac_adaylari, 1))
+            # İki tarafı da > 1.50 olan en yakın 3 maçı bulmak için ilk 30 yaklaşan maçı tara
+            aday_alt_kume = mac_adaylari[:30]
+            Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, aday_alt_kume, len(mac_adaylari), 1))
         except Exception as e:
             self.tarama_aktif = False
             err = f"Liste İşleme Hatası: {type(e).__name__}"
             Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
 
-    def _fixture_detaylarini_cek(self, domain, mac_adaylari, deneme):
+    def _fixture_detaylarini_cek(self, domain, mac_adaylari, toplam_bulten, deneme):
         try:
             from android.runnable import run_on_ui_thread
             ids_json = json.dumps([m["id"] for m in mac_adaylari])
-            self.durum_lbl.text = f"{len(mac_adaylari)} maçın Beraberlikte İade oranları taranıyor..."
+            self.durum_lbl.text = "En yakın dengeli Beraberlikte İade maçları taranıyor..."
 
             js_fixture = f"""
             (function() {{
@@ -367,7 +408,7 @@ class BeraberlikteIadeApp(App):
                     self.webview.evaluateJavascript(js_fixture, None)
                     self.webview.evaluateJavascript(
                         "(function(){ return window.__dnb_detaylar || 'BEKLIYOR'; })();",
-                        self._fixture_cb(domain, mac_adaylari, deneme)
+                        self._fixture_cb(domain, mac_adaylari, toplam_bulten, deneme)
                     )
 
             _eval()
@@ -375,7 +416,7 @@ class BeraberlikteIadeApp(App):
             self.tarama_aktif = False
             self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"Detay JS Hatası: {e}")
 
-    def _fixture_cb(self, domain, mac_adaylari, deneme):
+    def _fixture_cb(self, domain, mac_adaylari, toplam_bulten, deneme):
         from jnius import PythonJavaClass, java_method
         outer = self
 
@@ -388,19 +429,19 @@ class BeraberlikteIadeApp(App):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
                     if deneme < 25:
-                        Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, deneme + 1), 1.0)
+                        Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, toplam_bulten, deneme + 1), 1.0)
                     else:
                         outer.tarama_aktif = False
                         Clock.schedule_once(lambda *_: outer._sonuclari_goster([], domain, datetime.now(TR_TZ), hata="Detay taraması zaman aşımına uğradı"))
                     return
 
                 outer.tarama_aktif = False
-                threading.Thread(target=outer._detaylari_coz_arka_plan, args=(val_str, domain, mac_adaylari), daemon=True).start()
+                threading.Thread(target=outer._detaylari_coz_arka_plan, args=(val_str, domain, mac_adaylari, toplam_bulten), daemon=True).start()
 
         self._son_detay_cb = ValueCallback()
         return self._son_detay_cb
 
-    def _detaylari_coz_arka_plan(self, ham_js_str, domain, mac_adaylari):
+    def _detaylari_coz_arka_plan(self, ham_js_str, domain, mac_adaylari, toplam_bulten):
         su_an = datetime.now(TR_TZ)
         try:
             cozulen_str = json.loads(ham_js_str)
@@ -416,9 +457,17 @@ class BeraberlikteIadeApp(App):
                 marketler = self._iteratif_topla(veriler, lambda d: "outcomes" in d and ("market" in d or "type" in d or "name" in d))
                 secimler = self._dnb_kontrol(marketler, m["ev"], m["dep"])
                 if secimler:
-                    bulunanlar.append({"mac": f"{m['ev']} - {m['dep']}", "saat": m["saat"], "secimler": secimler})
+                    bulunanlar.append({
+                        "mac": f"{m['ev']} - {m['dep']}",
+                        "tarih": m["tarih"],
+                        "saat": m["saat"],
+                        "ts": m["ts"],
+                        "secimler": secimler
+                    })
+                if len(bulunanlar) >= 3:
+                    break
 
-            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar, domain, su_an, toplam_mac=len(mac_adaylari)))
+            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar[:3], domain, su_an, toplam_mac=toplam_bulten))
         except Exception as e:
             err = f"Detay Çözme Hatası: {type(e).__name__}"
             Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
@@ -446,7 +495,7 @@ class BeraberlikteIadeApp(App):
         return sonuc
 
     def _dnb_kontrol(self, market_listesi, ev, dep):
-        uygun = {}
+        tum_taraflar = {}
         for m in market_listesi or []:
             if not isinstance(m, dict):
                 continue
@@ -464,16 +513,23 @@ class BeraberlikteIadeApp(App):
                         oran = float(out.get("odds") or 0)
                     except (ValueError, TypeError):
                         oran = 0
-                    if oran > MIN_ORAN:
-                        val = str(out.get("value") or out.get("name") or "")
-                        if val in ["1", "HOME", "home"] or ev.lower() in val.lower():
-                            etiket = f"Ev Sahibi ({ev})"
-                        elif val in ["2", "AWAY", "away"] or dep.lower() in val.lower():
-                            etiket = f"Deplasman ({dep})"
-                        else:
-                            etiket = val
-                        uygun[etiket] = oran
-        return list(uygun.items())
+                    if oran <= 1.0:
+                        continue
+                    val = str(out.get("value") or out.get("name") or "")
+                    if val in ["1", "HOME", "home"] or ev.lower() in val.lower():
+                        anahtar = ("Ev Sahibi", ev)
+                    elif val in ["2", "AWAY", "away"] or dep.lower() in val.lower():
+                        anahtar = ("Deplasman", dep)
+                    else:
+                        anahtar = ("Seçim", val)
+                    tum_taraflar[anahtar] = oran
+
+        # İki tarafın birden oranı 1.50'nin üzerinde değilse maçı tamamen ele
+        if len(tum_taraflar) < 2 or not all(oran > MIN_ORAN for oran in tum_taraflar.values()):
+            return []
+
+        sirali = sorted(tum_taraflar.items(), key=lambda x: 0 if x[0][0] == "Ev Sahibi" else 1)
+        return [(k[0], k[1], v) for k, v in sirali]
 
     def _sonuclari_goster(self, bulunanlar, domain, su_an, hata=None, toplam_mac=0):
         self.liste_alani.clear_widgets()
@@ -481,33 +537,52 @@ class BeraberlikteIadeApp(App):
         saat = su_an.strftime("%H:%M")
 
         if hata:
-            self.durum_lbl.text = f"Kaynak: {temiz_domain} • {hata}"
+            self.durum_lbl.text = f"{temiz_domain} • {hata}"
             self.liste_alani.add_widget(Label(text=f"{hata}\nAdresi kontrol edip Yenile'ye basın.", color=(0.97, 0.44, 0.44, 1), halign="center", size_hint_y=None, height=dp(80)))
             return
 
-        self.durum_lbl.text = f"Kaynak: {temiz_domain} • Taranan: {toplam_mac} maç • Bulunan: {len(bulunanlar)} • Saat: {saat}"
+        self.durum_lbl.text = f"{temiz_domain} • En yakın {len(bulunanlar)} maç • Sorgu: {saat}"
 
         if not bulunanlar:
-            self.liste_alani.add_widget(Label(text=f"{toplam_mac} maçın detayı tarandı.\nŞu an > 1.50 Beraberlikte İade maçı yok.", color=(0.58, 0.64, 0.72, 1), halign="center", size_hint_y=None, height=dp(80)))
+            self.liste_alani.add_widget(Label(text="İki tarafı da > 1.50 olan yaklaşan maç bulunamadı.", color=(0.58, 0.64, 0.72, 1), halign="center", size_hint_y=None, height=dp(80)))
             return
 
         for i, b in enumerate(bulunanlar, 1):
             kart = KartKutusu()
-            ust = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(20))
-            lbl_no = Label(text=f"MAÇ #{i}", font_size="12sp", color=(0.58, 0.64, 0.72, 1), halign="left")
+
+            ust = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(24))
+            lbl_no = Label(
+                text=f"YAKLAŞAN MAÇ #{i}",
+                font_size="12sp", bold=True,
+                color=(0.58, 0.64, 0.72, 1),
+                halign="left", valign="middle"
+            )
             lbl_no.bind(size=lbl_no.setter("text_size"))
-            lbl_saat = Label(text=f"Saat: {b['saat']}", font_size="12sp", color=(0.22, 0.74, 0.97, 1), halign="right")
+
+            lbl_saat = Label(
+                text=f"{b['tarih']}  |  Saat {b['saat']}",
+                font_size="13sp", bold=True,
+                color=(0.22, 0.74, 0.97, 1),
+                halign="right", valign="middle"
+            )
             lbl_saat.bind(size=lbl_saat.setter("text_size"))
             ust.add_widget(lbl_no)
             ust.add_widget(lbl_saat)
 
-            lbl_mac = Label(text=b["mac"], bold=True, font_size="16sp", color=(1, 1, 1, 1), halign="left", size_hint_y=None, height=dp(28))
+            lbl_mac = Label(
+                text=b["mac"],
+                bold=True, font_size="16sp",
+                color=(1, 1, 1, 1),
+                halign="left", valign="middle",
+                size_hint_y=None, height=dp(30),
+                shorten=True, shorten_from="right"
+            )
             lbl_mac.bind(size=lbl_mac.setter("text_size"))
 
             kart.add_widget(ust)
             kart.add_widget(lbl_mac)
-            for etiket, oran in b["secimler"]:
-                kart.add_widget(OranSatiri(etiket, oran))
+            for taraf, takim, oran in b["secimler"]:
+                kart.add_widget(OranSatiri(taraf, takim, oran))
             self.liste_alani.add_widget(kart)
 
 if __name__ == "__main__":
