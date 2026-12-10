@@ -180,7 +180,7 @@ class BeraberlikteIadeApp(App):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Chrome motoru ile bağlanıyor..."
+        self.durum_lbl.text = "Chrome motoru ile bülten alınıyor..."
         self.liste_alani.clear_widgets()
         domain = self.domain_oku()
         try:
@@ -203,7 +203,7 @@ class BeraberlikteIadeApp(App):
                         self.webview.setWebViewClient(WebViewClient())
 
                     self.webview.loadUrl(f"{domain}/tr/sportsbook/football")
-                    Clock.schedule_once(lambda *_: self._js_veri_cek(domain, 1), 3.5)
+                    Clock.schedule_once(lambda *_: self._js_bulten_cek(domain, 1), 3.0)
                 except Exception as e:
                     self.tarama_aktif = False
                     err = f"WebView Hatası: {e}"
@@ -214,22 +214,22 @@ class BeraberlikteIadeApp(App):
             self.tarama_aktif = False
             self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"Başlatma Hatası: {e}")
 
-    def _js_veri_cek(self, domain, deneme):
+    def _js_bulten_cek(self, domain, deneme):
         try:
             from android.runnable import run_on_ui_thread
 
             js_kodu = """
             (function() {
-                if (window.__dnb_sonuc) return window.__dnb_sonuc;
-                if (!window.__dnb_basladi) {
-                    window.__dnb_basladi = true;
+                if (window.__dnb_bulten) return window.__dnb_bulten;
+                if (!window.__dnb_bulten_basladi) {
+                    window.__dnb_bulten_basladi = true;
                     Promise.all([
                         fetch('/tr/sportsbook/football/today/__data.json').then(r => r.ok ? r.text() : ''),
                         fetch('/tr/sportsbook/football/tomorrow/__data.json').then(r => r.ok ? r.text() : '')
                     ]).then(arr => {
-                        window.__dnb_sonuc = JSON.stringify({ok: true, d1: arr[0], d2: arr[1]});
+                        window.__dnb_bulten = JSON.stringify({ok: true, d1: arr[0], d2: arr[1]});
                     }).catch(err => {
-                        window.__dnb_sonuc = JSON.stringify({ok: false, err: String(err)});
+                        window.__dnb_bulten = JSON.stringify({ok: false, err: String(err)});
                     });
                 }
                 return "BEKLIYOR";
@@ -240,10 +240,9 @@ class BeraberlikteIadeApp(App):
             def _eval():
                 if self.webview is not None:
                     self.webview.evaluateJavascript(js_kodu, None)
-                    # Sonucu bir sonraki tikte oku
                     self.webview.evaluateJavascript(
-                        "(function(){ return window.__dnb_sonuc || 'BEKLIYOR'; })();",
-                        self._js_callback_olustur(domain, deneme)
+                        "(function(){ return window.__dnb_bulten || 'BEKLIYOR'; })();",
+                        self._bulten_cb(domain, deneme)
                     )
 
             _eval()
@@ -251,9 +250,8 @@ class BeraberlikteIadeApp(App):
             self.tarama_aktif = False
             self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"JS Hatası: {e}")
 
-    def _js_callback_olustur(self, domain, deneme):
+    def _bulten_cb(self, domain, deneme):
         from jnius import PythonJavaClass, java_method
-
         outer = self
 
         class ValueCallback(PythonJavaClass):
@@ -265,26 +263,25 @@ class BeraberlikteIadeApp(App):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
                     if deneme < 8:
-                        Clock.schedule_once(lambda *_: outer._js_veri_cek(domain, deneme + 1), 1.5)
+                        Clock.schedule_once(lambda *_: outer._js_bulten_cek(domain, deneme + 1), 1.5)
                     else:
                         outer.tarama_aktif = False
                         Clock.schedule_once(lambda *_: outer._sonuclari_goster([], domain, datetime.now(TR_TZ), hata="Zaman aşımı (Cloudflare/Ağ)"))
                     return
 
-                outer.tarama_aktif = False
-                threading.Thread(target=outer._json_isle_arka_plan, args=(val_str, domain), daemon=True).start()
+                threading.Thread(target=outer._mac_listesi_hazirla, args=(val_str, domain), daemon=True).start()
 
         self._son_cb = ValueCallback()
         return self._son_cb
 
-    def _json_isle_arka_plan(self, ham_js_str, domain):
+    def _mac_listesi_hazirla(self, ham_js_str, domain):
         su_an = datetime.now(TR_TZ)
         try:
-            # evaluateJavascript JSON stringini cift tirnakli kacisli dondurur
             cozulen_str = json.loads(ham_js_str)
             paket = json.loads(cozulen_str) if isinstance(cozulen_str, str) else cozulen_str
 
             if not paket.get("ok"):
+                self.tarama_aktif = False
                 Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=f"Fetch Hatası: {paket.get('err')}"))
                 return
 
@@ -296,17 +293,13 @@ class BeraberlikteIadeApp(App):
                         if node and node.get("type") == "data":
                             veriler.append(devalue_coz(node["data"]))
 
-            if not veriler:
-                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata="Bülten boş döndü (Adresi kontrol edin)"))
-                return
-
             ham_maclar = self._iteratif_topla(veriler, lambda d: d.get("sport") == "Football" and "competitors" in d and "startTime" in d)
-            bulunanlar = []
+            mac_adaylari = []
             gorulen_id = set()
 
             for mac in ham_maclar:
                 mid = mac.get("id")
-                if mid in gorulen_id:
+                if not mid or mid in gorulen_id:
                     continue
                 gorulen_id.add(mid)
 
@@ -325,14 +318,109 @@ class BeraberlikteIadeApp(App):
                 except Exception:
                     saat_str = st_str[:16]
 
-                marketler = self._iteratif_topla(mac, lambda d: "outcomes" in d and ("market" in d or "type" in d))
-                secimler = self._dnb_kontrol(marketler, ev, dep)
-                if secimler:
-                    bulunanlar.append({"mac": f"{ev} - {dep}", "saat": saat_str, "secimler": secimler})
+                mac_adaylari.append({"id": mid, "ev": ev, "dep": dep, "saat": saat_str})
 
-            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar, domain, su_an, toplam_mac=len(gorulen_id)))
+            if not mac_adaylari:
+                self.tarama_aktif = False
+                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, toplam_mac=0))
+                return
+
+            Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, mac_adaylari, 1))
         except Exception as e:
-            err = f"Veri İşleme Hatası: {type(e).__name__}"
+            self.tarama_aktif = False
+            err = f"Liste İşleme Hatası: {type(e).__name__}"
+            Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
+
+    def _fixture_detaylarini_cek(self, domain, mac_adaylari, deneme):
+        try:
+            from android.runnable import run_on_ui_thread
+            ids_json = json.dumps([m["id"] for m in mac_adaylari])
+            self.durum_lbl.text = f"{len(mac_adaylari)} maçın Beraberlikte İade oranları taranıyor..."
+
+            js_fixture = f"""
+            (function() {{
+                if (window.__dnb_detaylar) return window.__dnb_detaylar;
+                if (!window.__dnb_detay_basladi) {{
+                    window.__dnb_detay_basladi = true;
+                    const ids = {ids_json};
+                    (async () => {{
+                        const out = {{}};
+                        for (let i = 0; i < ids.length; i += 6) {{
+                            const grup = ids.slice(i, i + 6);
+                            await Promise.all(grup.map(async (id) => {{
+                                try {{
+                                    const r = await fetch('/tr/sportsbook/fixture/' + id + '/__data.json');
+                                    if (r.ok) out[id] = await r.text();
+                                }} catch (e) {{}}
+                            }}));
+                        }}
+                        window.__dnb_detaylar = JSON.stringify(out);
+                    }})();
+                }}
+                return "BEKLIYOR";
+            }})();
+            """
+
+            @run_on_ui_thread
+            def _eval():
+                if self.webview is not None:
+                    self.webview.evaluateJavascript(js_fixture, None)
+                    self.webview.evaluateJavascript(
+                        "(function(){ return window.__dnb_detaylar || 'BEKLIYOR'; })();",
+                        self._fixture_cb(domain, mac_adaylari, deneme)
+                    )
+
+            _eval()
+        except Exception as e:
+            self.tarama_aktif = False
+            self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"Detay JS Hatası: {e}")
+
+    def _fixture_cb(self, domain, mac_adaylari, deneme):
+        from jnius import PythonJavaClass, java_method
+        outer = self
+
+        class ValueCallback(PythonJavaClass):
+            __javainterfaces__ = ["android/webkit/ValueCallback"]
+            __javacontext__ = "app"
+
+            @java_method("(Ljava/lang/Object;)V")
+            def onReceiveValue(self, value):
+                val_str = str(value) if value is not None else ""
+                if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
+                    if deneme < 25:
+                        Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, deneme + 1), 1.0)
+                    else:
+                        outer.tarama_aktif = False
+                        Clock.schedule_once(lambda *_: outer._sonuclari_goster([], domain, datetime.now(TR_TZ), hata="Detay taraması zaman aşımına uğradı"))
+                    return
+
+                outer.tarama_aktif = False
+                threading.Thread(target=outer._detaylari_coz_arka_plan, args=(val_str, domain, mac_adaylari), daemon=True).start()
+
+        self._son_detay_cb = ValueCallback()
+        return self._son_detay_cb
+
+    def _detaylari_coz_arka_plan(self, ham_js_str, domain, mac_adaylari):
+        su_an = datetime.now(TR_TZ)
+        try:
+            cozulen_str = json.loads(ham_js_str)
+            detay_haritasi = json.loads(cozulen_str) if isinstance(cozulen_str, str) else cozulen_str
+
+            bulunanlar = []
+            for m in mac_adaylari:
+                ham_metin = detay_haritasi.get(m["id"])
+                if not ham_metin:
+                    continue
+                ham = json.loads(ham_metin)
+                veriler = [devalue_coz(n["data"]) for n in ham.get("nodes", []) if n and n.get("type") == "data"]
+                marketler = self._iteratif_topla(veriler, lambda d: "outcomes" in d and ("market" in d or "type" in d or "name" in d))
+                secimler = self._dnb_kontrol(marketler, m["ev"], m["dep"])
+                if secimler:
+                    bulunanlar.append({"mac": f"{m['ev']} - {m['dep']}", "saat": m["saat"], "secimler": secimler})
+
+            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar, domain, su_an, toplam_mac=len(mac_adaylari)))
+        except Exception as e:
+            err = f"Detay Çözme Hatası: {type(e).__name__}"
             Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
 
     def _iteratif_topla(self, kok, kosul_fn):
@@ -363,11 +451,12 @@ class BeraberlikteIadeApp(App):
             if not isinstance(m, dict):
                 continue
             m_tip = str(m.get("type", "")).lower()
-            m_adi = str(m.get("market", "")).lower()
+            m_adi = str(m.get("market", "") or m.get("name", "")).lower()
             sec = str(m.get("section", "")).lower()
-            if "half" in m_tip or "half" in m_adi or (sec and sec != "match"):
+            if "half" in m_tip or "half" in m_adi or "yarı" in m_adi or (sec and sec != "match"):
                 continue
-            if any(k in (m_tip + m_adi) for k in ["drawnobet", "draw_no_bet"]):
+            birlesik = m_tip + " " + m_adi
+            if any(k in birlesik for k in ["drawnobet", "draw_no_bet", "draw no bet", "beraberlikte"]):
                 for out in m.get("outcomes") or []:
                     if out.get("status") != "ACTIVE":
                         continue
@@ -377,9 +466,9 @@ class BeraberlikteIadeApp(App):
                         oran = 0
                     if oran > MIN_ORAN:
                         val = str(out.get("value") or out.get("name") or "")
-                        if val in ["1", "HOME", "home"]:
+                        if val in ["1", "HOME", "home"] or ev.lower() in val.lower():
                             etiket = f"Ev Sahibi ({ev})"
-                        elif val in ["2", "AWAY", "away"]:
+                        elif val in ["2", "AWAY", "away"] or dep.lower() in val.lower():
                             etiket = f"Deplasman ({dep})"
                         else:
                             etiket = val
@@ -396,10 +485,10 @@ class BeraberlikteIadeApp(App):
             self.liste_alani.add_widget(Label(text=f"{hata}\nAdresi kontrol edip Yenile'ye basın.", color=(0.97, 0.44, 0.44, 1), halign="center", size_hint_y=None, height=dp(80)))
             return
 
-        self.durum_lbl.text = f"Kaynak: {temiz_domain} • Taranan: {toplam_mac} maç • Saat: {saat}"
+        self.durum_lbl.text = f"Kaynak: {temiz_domain} • Taranan: {toplam_mac} maç • Bulunan: {len(bulunanlar)} • Saat: {saat}"
 
         if not bulunanlar:
-            self.liste_alani.add_widget(Label(text=f"{toplam_mac} maç tarandı.\nŞu an > 1.50 Beraberlikte İade maçı yok.", color=(0.58, 0.64, 0.72, 1), halign="center", size_hint_y=None, height=dp(80)))
+            self.liste_alani.add_widget(Label(text=f"{toplam_mac} maçın detayı tarandı.\nŞu an > 1.50 Beraberlikte İade maçı yok.", color=(0.58, 0.64, 0.72, 1), halign="center", size_hint_y=None, height=dp(80)))
             return
 
         for i, b in enumerate(bulunanlar, 1):
