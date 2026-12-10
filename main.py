@@ -37,12 +37,21 @@ def android_http_get(url, referer="", cookie=""):
         _java_siniflari_hazirla()
         if "HATA" in _JAVA_SINIFLAR:
             return -1, _JAVA_SINIFLAR["HATA"], ""
+        from jnius import autoclass, cast
         URL = _JAVA_SINIFLAR["URL"]
         BufferedReader = _JAVA_SINIFLAR["BufferedReader"]
         InputStreamReader = _JAVA_SINIFLAR["InputStreamReader"]
         StringBuilder = _JAVA_SINIFLAR["StringBuilder"]
 
-        from jnius import cast
+        # Android sistem CookieHandler (otomatik cerez saklama ve gonderme)
+        CookieHandler = autoclass("java.net.CookieHandler")
+        if CookieHandler.getDefault() is None:
+            CookieManager = autoclass("java.net.CookieManager")
+            CookiePolicy = autoclass("java.net.CookiePolicy")
+            cm = CookieManager()
+            cm.setCookiePolicy(CookiePolicy.ACCEPT_ALL)
+            CookieHandler.setDefault(cm)
+
         conn = cast("java.net.HttpURLConnection", URL(url).openConnection())
         conn.setRequestMethod("GET")
         conn.setConnectTimeout(10000)
@@ -50,28 +59,20 @@ def android_http_get(url, referer="", cookie=""):
         conn.setInstanceFollowRedirects(True)
         conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
         conn.setRequestProperty("Accept", "application/json, text/plain, */*")
-        conn.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9")
+        conn.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7")
+        conn.setRequestProperty("Sec-Ch-Ua", '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"')
+        conn.setRequestProperty("Sec-Ch-Ua-Mobile", "?1")
+        conn.setRequestProperty("Sec-Ch-Ua-Platform", '"Android"')
+        conn.setRequestProperty("Sec-Fetch-Dest", "empty")
+        conn.setRequestProperty("Sec-Fetch-Mode", "cors")
+        conn.setRequestProperty("Sec-Fetch-Site", "same-origin")
         if referer:
             conn.setRequestProperty("Referer", referer)
-        if cookie:
-            conn.setRequestProperty("Cookie", cookie)
 
         code = conn.getResponseCode()
-        set_cookie = ""
-        try:
-            headers = conn.getHeaderFields()
-            sc_list = headers.get("Set-Cookie")
-            if sc_list is not None:
-                cerezler = []
-                for i in range(sc_list.size()):
-                    cerezler.append(str(sc_list.get(i)).split(";")[0])
-                set_cookie = "; ".join(cerezler)
-        except Exception:
-            pass
-
         stream = conn.getInputStream() if code < 400 else conn.getErrorStream()
         if stream is None:
-            return code, "", set_cookie
+            return code, "", ""
         reader = BufferedReader(InputStreamReader(stream, "UTF-8"))
         sb = StringBuilder()
         line = reader.readLine()
@@ -79,9 +80,9 @@ def android_http_get(url, referer="", cookie=""):
             sb.append(line)
             line = reader.readLine()
         reader.close()
-        return code, str(sb.toString()), set_cookie
+        return code, str(sb.toString()), ""
     except Exception as e:
-        return -1, str(e), ""
+        return -1, f"{type(e).__name__}: {e}", ""
 
 def devalue_coz(data_list):
     if not isinstance(data_list, list) or not data_list:
