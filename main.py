@@ -251,10 +251,10 @@ class BeraberlikteIadeApp(App):
         if os.path.exists(self.ayar_yolu):
             try:
                 with open(self.ayar_yolu, "r") as f:
-                    return json.load(f).get("domain", "https://www.hepsibahis2524.com")
+                    return json.load(f).get("domain", "https://www.hepsibahis0694.com")
             except Exception as e:
                 pass
-        return "https://www.hepsibahis2524.com"
+        return "https://www.hepsibahis0694.com"
 
     def domain_kaydet(self, numara_veya_url):
         temiz = numara_veya_url.strip()
@@ -284,23 +284,11 @@ class BeraberlikteIadeApp(App):
 
     def _otomatik_domain_bul(self, mevcut):
         try:
-            r = requests.get(f"{mevcut}/tr/sportsbook/__data.json", headers=HEADERS, timeout=8)
-            if r.status_code == 200:
+            st, _ = _android_http_get(f"{mevcut}/tr/sportsbook/__data.json", headers=HEADERS, timeout=8)
+            if st == 200:
                 return mevcut
-        except Exception as e:
+        except Exception:
             pass
-
-        m = re.search(r'(https?://(?:www\.)?hepsibahis)(\d+)(\.com)', mevcut)
-        if m:
-            on_ek, num, son_ek = m.group(1), int(m.group(2)), m.group(3)
-            for artis in range(1, 15):
-                aday = f"{on_ek}{num + artis}{son_ek}"
-                try:
-                    st, _ = _android_http_get(f"{aday}/tr/sportsbook/__data.json", headers=HEADERS, timeout=6)
-                    if st == 200:
-                        return self.domain_kaydet(aday)
-                except Exception as e:
-                    continue
         return None
 
     def _veri_cek(self, domain, yol):
