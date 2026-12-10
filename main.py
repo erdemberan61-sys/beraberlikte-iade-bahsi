@@ -42,7 +42,8 @@ def android_http_get(url, referer="", cookie=""):
         InputStreamReader = _JAVA_SINIFLAR["InputStreamReader"]
         StringBuilder = _JAVA_SINIFLAR["StringBuilder"]
 
-        conn = URL(url).openConnection()
+        from jnius import cast
+        conn = cast("java.net.HttpURLConnection", URL(url).openConnection())
         conn.setRequestMethod("GET")
         conn.setConnectTimeout(10000)
         conn.setReadTimeout(12000)
