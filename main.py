@@ -209,7 +209,7 @@ class BeraberlikteIadeApp(App):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Tüm turnuvalar ve futbol bülteni taranıyor..."
+        self.durum_lbl.text = "Otomatik tam bülten keşfi başlatıldı..."
         self.liste_alani.clear_widgets()
         domain = self.domain_oku()
         try:
@@ -237,7 +237,7 @@ class BeraberlikteIadeApp(App):
                         )
 
                     self.webview.loadUrl(f"{domain}/tr/sportsbook/football")
-                    Clock.schedule_once(lambda *_: self._js_bulten_cek(domain, 1), 4.5)
+                    Clock.schedule_once(lambda *_: self._js_bulten_cek(domain, 1), 4.0)
                 except Exception as e:
                     self.tarama_aktif = False
                     err = f"WebView Hatası: {e}"
@@ -259,7 +259,15 @@ class BeraberlikteIadeApp(App):
                     window.__dnb_bulten_basladi = true;
                     (async () => {
                         try {
-                            const anaYollar = [
+                            const toplaIdler = (metin, hedefTurnuva, hedefKategori) => {
+                                const tEs = metin.match(/sr(?::|%3A)tournament(?::|%3A)(\\d+)/gi) || [];
+                                tEs.forEach(m => hedefTurnuva.add('sr:tournament:' + m.match(/(\\d+)$/)[1]));
+                                const kEs = metin.match(/sr(?::|%3A)category(?::|%3A)(\\d+)/gi) || [];
+                                kEs.forEach(m => hedefKategori.add('sr:category:' + m.match(/(\\d+)$/)[1]));
+                            };
+
+                            // 1. ASAMA: Ana futbol ve zaman sekmelerini cek
+                            const temelYollar = [
                                 '/tr/sportsbook/__data.json',
                                 '/tr/sportsbook/football/__data.json',
                                 '/tr/sportsbook/football/today/__data.json',
@@ -268,50 +276,61 @@ class BeraberlikteIadeApp(App):
                                 '/tr/sportsbook/football/all/__data.json'
                             ];
 
-                            const ilkPaketler = await Promise.all(anaYollar.map(u =>
+                            const ilkPaketler = await Promise.all(temelYollar.map(u =>
                                 fetch(u).then(r => r.ok ? r.text() : '').catch(() => '')
                             ));
 
-                            const birlesikHam = ilkPaketler.join(' ') + ' ' + (document.documentElement ? document.documentElement.innerHTML : '');
-
-                            const turnuvalar = new Set();
-                            const tEslesme = birlesikHam.match(/sr(?::|%3A)tournament(?::|%3A)(\\d+)/gi) || [];
-                            tEslesme.forEach(m => {
-                                const num = m.match(/(\\d+)$/)[1];
-                                turnuvalar.add('sr:tournament:' + num);
-                            });
-
-                            const kategoriler = new Set();
-                            const kEslesme = birlesikHam.match(/sr(?::|%3A)category(?::|%3A)(\\d+)/gi) || [];
-                            kEslesme.forEach(m => {
-                                const num = m.match(/(\\d+)$/)[1];
-                                kategoriler.add('sr:category:' + num);
-                            });
-
-                            // Avustralya A-League (136, 755) ve major lig/ulke kodlari
-                            ['136','755','52','17','8','35','23','34','7','18','38','98','34480','325','155','202','196','242','39','40','44','27','29','31','36','37'].forEach(id => {
-                                turnuvalar.add('sr:tournament:' + id);
-                            });
-
-                            const yollar = new Set();
-                            turnuvalar.forEach(tid => {
-                                yollar.add('/tr/sportsbook/football/__data.json?tournament=' + encodeURIComponent(tid));
-                            });
-                            kategoriler.forEach(cid => {
-                                yollar.add('/tr/sportsbook/football/__data.json?category=' + encodeURIComponent(cid));
-                            });
-
-                            const liste = Array.from(yollar);
                             const sonuclar = ilkPaketler.filter(Boolean);
+                            const tumTurnuvalar = new Set();
+                            const tarananTurnuvalar = new Set();
+                            const tumKategoriler = new Set();
+                            const tarananKategoriler = new Set();
 
-                            for (let i = 0; i < liste.length; i += 15) {
-                                const grup = liste.slice(i, i + 15);
-                                const parcalar = await Promise.all(grup.map(url =>
-                                    fetch(url).then(r => r.ok ? r.text() : '').catch(() => '')
+                            toplaIdler(sonuclar.join(' ') + ' ' + (document.documentElement ? document.documentElement.innerHTML : ''), tumTurnuvalar, tumKategoriler);
+
+                            // 2. ASAMA: Tum ulke/bolge kategorilerini cek ve iclerindeki yeni ligleri kesfet
+                            const katListesi = Array.from(tumKategoriler);
+                            for (let i = 0; i < katListesi.length; i += 15) {
+                                const grup = katListesi.slice(i, i + 15);
+                                grup.forEach(k => tarananKategoriler.add(k));
+                                const parcalar = await Promise.all(grup.map(cid =>
+                                    fetch('/tr/sportsbook/football/__data.json?category=' + encodeURIComponent(cid))
+                                        .then(r => r.ok ? r.text() : '').catch(() => '')
                                 ));
-                                parcalar.forEach(t => { if (t) sonuclar.push(t); });
+                                parcalar.forEach(t => {
+                                    if (t) {
+                                        sonuclar.push(t);
+                                        toplaIdler(t, tumTurnuvalar, tumKategoriler);
+                                    }
+                                });
                             }
-                            window.__dnb_bulten = JSON.stringify({ok: true, d_list: sonuclar, turnuva_sayisi: turnuvalar.size});
+
+                            // 3. ASAMA: Kesfedilen tum turnuva/liglerin tamamini tara (2 dalga)
+                            for (let dalga = 0; dalga < 2; dalga++) {
+                                const bekleyenTurnuvalar = Array.from(tumTurnuvalar).filter(t => !tarananTurnuvalar.has(t));
+                                if (bekleyenTurnuvalar.length === 0) break;
+                                for (let i = 0; i < bekleyenTurnuvalar.length; i += 20) {
+                                    const grup = bekleyenTurnuvalar.slice(i, i + 20);
+                                    grup.forEach(t => tarananTurnuvalar.add(t));
+                                    const parcalar = await Promise.all(grup.map(tid =>
+                                        fetch('/tr/sportsbook/football/__data.json?tournament=' + encodeURIComponent(tid))
+                                            .then(r => r.ok ? r.text() : '').catch(() => '')
+                                    ));
+                                    parcalar.forEach(t => {
+                                        if (t) {
+                                            sonuclar.push(t);
+                                            toplaIdler(t, tumTurnuvalar, tumKategoriler);
+                                        }
+                                    });
+                                }
+                            }
+
+                            window.__dnb_bulten = JSON.stringify({
+                                ok: true,
+                                d_list: sonuclar,
+                                lig_sayisi: tarananTurnuvalar.size,
+                                ulke_sayisi: tarananKategoriler.size
+                            });
                         } catch (err) {
                             window.__dnb_bulten = JSON.stringify({ok: false, err: String(err)});
                         }
@@ -347,7 +366,7 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 30:
+                    if deneme < 45:
                         Clock.schedule_once(lambda *_: outer._js_bulten_cek(domain, deneme + 1), 1.5)
                     else:
                         outer.tarama_aktif = False
@@ -370,6 +389,7 @@ class BeraberlikteIadeApp(App):
                 Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=f"Fetch Hatası: {paket.get('err')}"))
                 return
 
+            lig_sayisi = paket.get("lig_sayisi", 0)
             veriler = []
             for metin in paket.get("d_list", []):
                 if metin:
@@ -414,20 +434,20 @@ class BeraberlikteIadeApp(App):
 
             if not mac_adaylari:
                 self.tarama_aktif = False
-                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, toplam_mac=0))
+                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, toplam_mac=0, lig_sayisi=lig_sayisi))
                 return
 
-            Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, mac_adaylari, len(mac_adaylari), 1))
+            Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, mac_adaylari, len(mac_adaylari), lig_sayisi, 1))
         except Exception as e:
             self.tarama_aktif = False
             err = f"Liste İşleme Hatası: {type(e).__name__}"
             Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
 
-    def _fixture_detaylarini_cek(self, domain, mac_adaylari, toplam_bulten, deneme):
+    def _fixture_detaylarini_cek(self, domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme):
         try:
             from android.runnable import run_on_ui_thread
             ids_json = json.dumps([m["id"] for m in mac_adaylari])
-            self.durum_lbl.text = f"Toplam {toplam_bulten} futbol maçının tamamı taranıyor..."
+            self.durum_lbl.text = f"{lig_sayisi} ligden {toplam_bulten} futbol maçı taranıyor..."
 
             js_fixture = f"""
             (function() {{
@@ -459,7 +479,7 @@ class BeraberlikteIadeApp(App):
                     self.webview.evaluateJavascript(js_fixture, None)
                     self.webview.evaluateJavascript(
                         "(function(){ return window.__dnb_detaylar || 'BEKLIYOR'; })();",
-                        self._fixture_cb(domain, mac_adaylari, toplam_bulten, deneme)
+                        self._fixture_cb(domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme)
                     )
 
             _eval()
@@ -467,7 +487,7 @@ class BeraberlikteIadeApp(App):
             self.tarama_aktif = False
             self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"Detay JS Hatası: {e}")
 
-    def _fixture_cb(self, domain, mac_adaylari, toplam_bulten, deneme):
+    def _fixture_cb(self, domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme):
         from jnius import PythonJavaClass, java_method
         outer = self
 
@@ -479,20 +499,20 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 90:
-                        Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, toplam_bulten, deneme + 1), 1.0)
+                    if deneme < 120:
+                        Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme + 1), 1.0)
                     else:
                         outer.tarama_aktif = False
                         Clock.schedule_once(lambda *_: outer._sonuclari_goster([], domain, datetime.now(TR_TZ), hata="Detay taraması zaman aşımına uğradı"))
                     return
 
                 outer.tarama_aktif = False
-                threading.Thread(target=outer._detaylari_coz_arka_plan, args=(val_str, domain, mac_adaylari, toplam_bulten), daemon=True).start()
+                threading.Thread(target=outer._detaylari_coz_arka_plan, args=(val_str, domain, mac_adaylari, toplam_bulten, lig_sayisi), daemon=True).start()
 
         self._son_detay_cb = ValueCallback()
         return self._son_detay_cb
 
-    def _detaylari_coz_arka_plan(self, ham_js_str, domain, mac_adaylari, toplam_bulten):
+    def _detaylari_coz_arka_plan(self, ham_js_str, domain, mac_adaylari, toplam_bulten, lig_sayisi):
         su_an = datetime.now(TR_TZ)
         try:
             cozulen_str = json.loads(ham_js_str)
@@ -518,7 +538,7 @@ class BeraberlikteIadeApp(App):
                 if len(bulunanlar) >= 3:
                     break
 
-            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar[:3], domain, su_an, toplam_mac=toplam_bulten))
+            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar[:3], domain, su_an, toplam_mac=toplam_bulten, lig_sayisi=lig_sayisi))
         except Exception as e:
             err = f"Detay Çözme Hatası: {type(e).__name__}"
             Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
@@ -581,7 +601,7 @@ class BeraberlikteIadeApp(App):
         sirali = sorted(tum_taraflar.items(), key=lambda x: 0 if x[0][0] == "Ev Sahibi" else 1)
         return [(k[0], k[1], v) for k, v in sirali]
 
-    def _sonuclari_goster(self, bulunanlar, domain, su_an, hata=None, toplam_mac=0):
+    def _sonuclari_goster(self, bulunanlar, domain, su_an, hata=None, toplam_mac=0, lig_sayisi=0):
         self.liste_alani.clear_widgets()
         temiz_domain = domain.replace("https://www.", "").replace("https://", "")
         saat = su_an.strftime("%H:%M")
@@ -591,7 +611,7 @@ class BeraberlikteIadeApp(App):
             self.liste_alani.add_widget(Label(text=f"{hata}\nAdresi kontrol edip Yenile'ye basın.", color=(0.97, 0.44, 0.44, 1), halign="center", size_hint_y=None, height=dp(80)))
             return
 
-        self.durum_lbl.text = f"{temiz_domain} • {toplam_mac} maçtan en yakın {len(bulunanlar)} • {saat}"
+        self.durum_lbl.text = f"{temiz_domain} • {lig_sayisi} lig / {toplam_mac} maç • {saat}"
 
         if not bulunanlar:
             self.liste_alani.add_widget(Label(text="İki tarafı da > 1.50 olan yaklaşan maç bulunamadı.", color=(0.58, 0.64, 0.72, 1), halign="center", size_hint_y=None, height=dp(80)))
