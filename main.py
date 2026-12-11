@@ -209,7 +209,7 @@ class BeraberlikteIadeApp(App):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Youwin v4 Offer API ile tüm futbol ligleri keşfediliyor..."
+        self.durum_lbl.text = "Tüm futbol bülteni dengeli modda çekiliyor..."
         self.liste_alani.clear_widgets()
         domain = self.domain_oku()
         try:
@@ -232,7 +232,7 @@ class BeraberlikteIadeApp(App):
                         self.webview.setWebViewClient(WebViewClient())
                     else:
                         self.webview.evaluateJavascript(
-                            "window.__dnb_bulten=null;window.__dnb_bulten_basladi=false;window.__dnb_detaylar=null;window.__dnb_detay_basladi=false;",
+                            "window.__dnb_bulten=null;window.__dnb_bulten_basladi=false;window.__dnb_paket=null;window.__dnb_paket_basladi=false;",
                             None
                         )
 
@@ -264,7 +264,17 @@ class BeraberlikteIadeApp(App):
                                 'X-Betr-Language': 'tr',
                                 'Accept': 'application/json'
                             };
-                            const apiGet = (url) => fetch(url, {headers: hdrs}).then(r => r.ok ? r.text() : '').catch(() => '');
+                            const bekle = (ms) => new Promise(r => setTimeout(r, ms));
+                            const apiGet = async (url) => {
+                                for (let den = 0; den < 2; den++) {
+                                    try {
+                                        const r = await fetch(url, {headers: hdrs});
+                                        if (r.ok) return await r.text();
+                                        if (r.status === 429) await bekle(800);
+                                    } catch (e) {}
+                                }
+                                return '';
+                            };
 
                             const toplaIdler = (metin, hedefTurnuva, hedefKategori) => {
                                 const tEs = metin.match(/sr(?::|%3A)tournament(?::|%3A)(\\d+)/gi) || [];
@@ -273,20 +283,17 @@ class BeraberlikteIadeApp(App):
                                 kEs.forEach(m => hedefKategori.add('sr:category:' + m.match(/(\\d+)$/)[1]));
                             };
 
-                            // 1. ASAMA: SvelteKit kok verileri + v4 offer futbol/kategori/turnuva agaci
+                            // 1. ASAMA: Ana futbol ve kategori agaci
                             const svelteYollar = [
                                 '/tr/sportsbook/__data.json',
                                 '/tr/sportsbook/football/__data.json',
                                 '/tr/sportsbook/football/today/__data.json',
-                                '/tr/sportsbook/football/tomorrow/__data.json',
-                                '/tr/sportsbook/football/upcoming/__data.json'
+                                '/tr/sportsbook/football/tomorrow/__data.json'
                             ];
                             const apiKokYollar = [
                                 '/api/client/v4/offer/sports/Football',
-                                '/api/client/v4/offer/sports/sr:sport:1',
                                 '/api/client/v4/offer/categories?sport=Football',
-                                '/api/client/v4/offer/competitions?sport=Football&first=500',
-                                '/api/client/v4/offer/events?sport=Football&first=500'
+                                '/api/client/v4/offer/competitions?sport=Football&first=500'
                             ];
 
                             const [svelteSonuclar, apiKokSonuclar] = await Promise.all([
@@ -294,60 +301,86 @@ class BeraberlikteIadeApp(App):
                                 Promise.all(apiKokYollar.map(u => apiGet(u)))
                             ]);
 
-                            const apiSonuclar = apiKokSonuclar.filter(Boolean);
+                            // Yalnizca gerekli ozet alanlarini JS tarafinda ayikla ki bellek sismesin
+                            const ozetMaclar = [];
+                            const gorulen = new Set();
+
+                            const hamObjelerdenMacAyikla = (obj) => {
+                                const yigin = [obj];
+                                const gezilen = new Set();
+                                while (yigin.length) {
+                                    const cur = yigin.pop();
+                                    if (!cur || typeof cur !== 'object') continue;
+                                    if (gezilen.has(cur)) continue;
+                                    gezilen.add(cur);
+                                    if (Array.isArray(cur)) {
+                                        for (let i = 0; i < cur.length; i++) yigin.push(cur[i]);
+                                    } else {
+                                        if (cur.sport === 'Football' && Array.isArray(cur.competitors) && cur.competitors.length >= 2 && cur.startTime && cur.id) {
+                                            const key = String(cur.id);
+                                            if (!gorulen.has(key)) {
+                                                gorulen.add(key);
+                                                ozetMaclar.push({
+                                                    id: key,
+                                                    ev: cur.competitors[0].name || 'Ev',
+                                                    dep: cur.competitors[1].name || 'Dep',
+                                                    st: String(cur.startTime),
+                                                    markets: cur.markets || []
+                                                });
+                                            }
+                                        }
+                                        const vals = Object.values(cur);
+                                        for (let i = 0; i < vals.length; i++) yigin.push(vals[i]);
+                                    }
+                                }
+                            };
+
                             const tumTurnuvalar = new Set();
                             const tarananTurnuvalar = new Set();
                             const tumKategoriler = new Set();
                             const tarananKategoriler = new Set();
 
-                            toplaIdler(
-                                svelteSonuclar.join(' ') + ' ' + apiSonuclar.join(' ') + ' ' + (document.documentElement ? document.documentElement.innerHTML : ''),
-                                tumTurnuvalar,
-                                tumKategoriler
-                            );
+                            const ilkBirlesik = svelteSonuclar.join(' ') + ' ' + apiKokSonuclar.join(' ') + ' ' + (document.documentElement ? document.documentElement.innerHTML : '');
+                            toplaIdler(ilkBirlesik, tumTurnuvalar, tumKategoriler);
+                            apiKokSonuclar.forEach(t => { if (t) { try { hamObjelerdenMacAyikla(JSON.parse(t)); } catch(e){} } });
 
-                            // 2. ASAMA: Kesfedilen tum ulke/bolge kategorilerini v4 offer uzerinden tara
-                            for (let dalga = 0; dalga < 2; dalga++) {
-                                const bekleyenKat = Array.from(tumKategoriler).filter(k => !tarananKategoriler.has(k));
-                                if (bekleyenKat.length === 0) break;
-                                for (let i = 0; i < bekleyenKat.length; i += 20) {
-                                    const grup = bekleyenKat.slice(i, i + 20);
-                                    grup.forEach(k => tarananKategoriler.add(k));
-                                    const parcalar = await Promise.all(grup.map(cid =>
-                                        apiGet('/api/client/v4/offer/categories/' + cid)
-                                    ));
-                                    parcalar.forEach(t => {
-                                        if (t) {
-                                            apiSonuclar.push(t);
-                                            toplaIdler(t, tumTurnuvalar, tumKategoriler);
-                                        }
-                                    });
-                                }
+                            // 2. ASAMA: Ulke kategorileri (8'erli sakin gruplar)
+                            const katListesi = Array.from(tumKategoriler);
+                            for (let i = 0; i < katListesi.length; i += 8) {
+                                const grup = katListesi.slice(i, i + 8);
+                                grup.forEach(k => tarananKategoriler.add(k));
+                                const parcalar = await Promise.all(grup.map(cid => apiGet('/api/client/v4/offer/categories/' + cid)));
+                                parcalar.forEach(t => {
+                                    if (t) {
+                                        toplaIdler(t, tumTurnuvalar, tumKategoriler);
+                                        try { hamObjelerdenMacAyikla(JSON.parse(t)); } catch(e){}
+                                    }
+                                });
+                                await bekle(120);
                             }
 
-                            // 3. ASAMA: Kesfedilen tum futbol turnuvalarinin (sr:tournament:XXX) tamamini ?first=200 ile cek
+                            // 3. ASAMA: Tum turnuva/ligler (8'erli sakin gruplar, RAM dostu)
                             for (let dalga = 0; dalga < 2; dalga++) {
-                                const bekleyenTur = Array.from(tumTurnuvalar).filter(t => !tarananTurnuvalar.has(t));
-                                if (bekleyenTur.length === 0) break;
-                                for (let i = 0; i < bekleyenTur.length; i += 25) {
-                                    const grup = bekleyenTur.slice(i, i + 25);
+                                const bekleyen = Array.from(tumTurnuvalar).filter(t => !tarananTurnuvalar.has(t));
+                                if (bekleyen.length === 0) break;
+                                for (let i = 0; i < bekleyen.length; i += 8) {
+                                    const grup = bekleyen.slice(i, i + 8);
                                     grup.forEach(t => tarananTurnuvalar.add(t));
-                                    const parcalar = await Promise.all(grup.map(tid =>
-                                        apiGet('/api/client/v4/offer/competitions/' + tid + '?first=200')
-                                    ));
+                                    const parcalar = await Promise.all(grup.map(tid => apiGet('/api/client/v4/offer/competitions/' + tid + '?first=200')));
                                     parcalar.forEach(t => {
                                         if (t) {
-                                            apiSonuclar.push(t);
                                             toplaIdler(t, tumTurnuvalar, tumKategoriler);
+                                            try { hamObjelerdenMacAyikla(JSON.parse(t)); } catch(e){}
                                         }
                                     });
+                                    await bekle(120);
                                 }
                             }
 
                             window.__dnb_bulten = JSON.stringify({
                                 ok: true,
                                 svelte_list: svelteSonuclar.filter(Boolean),
-                                api_list: apiSonuclar,
+                                ozet_maclar: ozetMaclar,
                                 lig_sayisi: tarananTurnuvalar.size
                             });
                         } catch (err) {
@@ -385,7 +418,7 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 60:
+                    if deneme < 80:
                         Clock.schedule_once(lambda *_: outer._js_bulten_cek(domain, deneme + 1), 1.5)
                     else:
                         outer.tarama_aktif = False
@@ -409,44 +442,15 @@ class BeraberlikteIadeApp(App):
                 return
 
             lig_sayisi = paket.get("lig_sayisi", 0)
-            veriler = []
-
-            for metin in paket.get("svelte_list", []):
-                if metin:
-                    try:
-                        ham = json.loads(metin)
-                        for node in ham.get("nodes", []):
-                            if node and node.get("type") == "data":
-                                veriler.append(devalue_coz(node["data"]))
-                    except Exception:
-                        continue
-
-            for metin in paket.get("api_list", []):
-                if metin:
-                    try:
-                        veriler.append(json.loads(metin))
-                    except Exception:
-                        continue
-
-            ham_maclar = self._iteratif_topla(
-                veriler,
-                lambda d: d.get("sport") == "Football" and "competitors" in d and "startTime" in d
-            )
-
             mac_adaylari = []
             gorulen_anahtar = set()
 
-            for mac in ham_maclar:
-                mid = str(mac.get("id") or "")
-                if not mid:
-                    continue
-                comps = mac.get("competitors") or []
-                if len(comps) < 2:
-                    continue
-                ev = comps[0].get("name", "Ev")
-                dep = comps[1].get("name", "Deplasman")
-
-                st_str = str(mac.get("startTime", ""))
+            # 1) v4 API'den ayiklanan hafiza dostu mac listesi
+            for m in paket.get("ozet_maclar", []):
+                mid = str(m.get("id") or "")
+                ev = m.get("ev", "Ev")
+                dep = m.get("dep", "Deplasman")
+                st_str = str(m.get("st", ""))
                 try:
                     dt_mac = datetime.fromisoformat(st_str.replace("Z", "+00:00")).astimezone(TR_TZ)
                     if dt_mac < su_an:
@@ -462,8 +466,7 @@ class BeraberlikteIadeApp(App):
                     continue
                 gorulen_anahtar.add(benzersiz)
 
-                # Eger v4 API yanitinda macin icinde markets zaten varsa dogrudan kontrol et
-                inline_secimler = self._dnb_kontrol(mac.get("markets") or [], ev, dep)
+                inline_secimler = self._dnb_kontrol(m.get("markets") or [], ev, dep)
                 mac_adaylari.append({
                     "id": mid,
                     "ev": ev,
@@ -474,6 +477,51 @@ class BeraberlikteIadeApp(App):
                     "inline_secimler": inline_secimler
                 })
 
+            # 2) SvelteKit ozet verileri (yedek)
+            veriler = []
+            for metin in paket.get("svelte_list", []):
+                if metin:
+                    try:
+                        ham = json.loads(metin)
+                        for node in ham.get("nodes", []):
+                            if node and node.get("type") == "data":
+                                veriler.append(devalue_coz(node["data"]))
+                    except Exception:
+                        continue
+
+            ham_maclar = self._iteratif_topla(veriler, lambda d: d.get("sport") == "Football" and "competitors" in d and "startTime" in d)
+            for mac in ham_maclar:
+                mid = str(mac.get("id") or "")
+                comps = mac.get("competitors") or []
+                if not mid or len(comps) < 2:
+                    continue
+                ev = comps[0].get("name", "Ev")
+                dep = comps[1].get("name", "Deplasman")
+                st_str = str(mac.get("startTime", ""))
+                try:
+                    dt_mac = datetime.fromisoformat(st_str.replace("Z", "+00:00")).astimezone(TR_TZ)
+                    if dt_mac < su_an:
+                        continue
+                    ts = dt_mac.timestamp()
+                    tarih_str = dt_mac.strftime("%d.%m.%Y")
+                    saat_str = dt_mac.strftime("%H:%M")
+                except Exception:
+                    continue
+
+                benzersiz = f"{ev.lower()}|{dep.lower()}|{int(ts)}"
+                if benzersiz in gorulen_anahtar:
+                    continue
+                gorulen_anahtar.add(benzersiz)
+                mac_adaylari.append({
+                    "id": mid,
+                    "ev": ev,
+                    "dep": dep,
+                    "tarih": tarih_str,
+                    "saat": saat_str,
+                    "ts": ts,
+                    "inline_secimler": []
+                })
+
             mac_adaylari.sort(key=lambda x: x["ts"])
 
             if not mac_adaylari:
@@ -481,23 +529,50 @@ class BeraberlikteIadeApp(App):
                 Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, toplam_mac=0, lig_sayisi=lig_sayisi))
                 return
 
-            Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, mac_adaylari, len(mac_adaylari), lig_sayisi, 1))
+            # 921 maci tek seferde degil, en yakindan baslayarak 20'serli paketler halinde tarayalim
+            Clock.schedule_once(lambda *_: self._paket_detay_tara(domain, mac_adaylari, 0, [], lig_sayisi, 1))
         except Exception as e:
             self.tarama_aktif = False
             err = f"Liste İşleme Hatası: {type(e).__name__}"
             Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
 
-    def _fixture_detaylarini_cek(self, domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme):
+    def _paket_detay_tara(self, domain, tum_maclar, baslangic_idx, bulunanlar, lig_sayisi, deneme):
+        # 3 sonuc bulunduysa veya tum maclar bittiyse dur
+        if len(bulunanlar) >= 3 or baslangic_idx >= len(tum_maclar):
+            self.tarama_aktif = False
+            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar[:3], domain, datetime.now(TR_TZ), toplam_mac=len(tum_maclar), lig_sayisi=lig_sayisi))
+            return
+
+        paket = tum_maclar[baslangic_idx:baslangic_idx + 20]
+        # Once inline_secimler icinde zaten bulunan varsa onlari al, sadece eksikleri sor
+        sorgulanacak_idler = [m["id"] for m in paket if not m.get("inline_secimler")]
+
+        if not sorgulanacak_idler:
+            for m in paket:
+                if m.get("inline_secimler"):
+                    bulunanlar.append({
+                        "mac": f"{m['ev']} - {m['dep']}",
+                        "tarih": m["tarih"],
+                        "saat": m["saat"],
+                        "ts": m["ts"],
+                        "secimler": m["inline_secimler"]
+                    })
+                    if len(bulunanlar) >= 3:
+                        break
+            Clock.schedule_once(lambda *_: self._paket_detay_tara(domain, tum_maclar, baslangic_idx + 20, bulunanlar, lig_sayisi, 1))
+            return
+
         try:
             from android.runnable import run_on_ui_thread
-            ids_json = json.dumps([m["id"] for m in mac_adaylari])
-            self.durum_lbl.text = f"{lig_sayisi} ligden {toplam_bulten} futbol maçı taranıyor..."
+            ids_json = json.dumps(sorgulanacak_idler)
+            bitis = min(baslangic_idx + 20, len(tum_maclar))
+            self.durum_lbl.text = f"{lig_sayisi} lig / {len(tum_maclar)} maçtan {baslangic_idx + 1}-{bitis} kontrol ediliyor..."
 
-            js_fixture = f"""
+            js_paket = f"""
             (function() {{
-                if (window.__dnb_detaylar) return window.__dnb_detaylar;
-                if (!window.__dnb_detay_basladi) {{
-                    window.__dnb_detay_basladi = true;
+                if (window.__dnb_paket) return window.__dnb_paket;
+                if (!window.__dnb_paket_basladi) {{
+                    window.__dnb_paket_basladi = true;
                     const ids = {ids_json};
                     const hdrs = {{
                         'X-Betr-Brand': 'youwin',
@@ -506,8 +581,8 @@ class BeraberlikteIadeApp(App):
                     }};
                     (async () => {{
                         const out = {{}};
-                        for (let i = 0; i < ids.length; i += 25) {{
-                            const grup = ids.slice(i, i + 25);
+                        for (let i = 0; i < ids.length; i += 5) {{
+                            const grup = ids.slice(i, i + 5);
                             await Promise.all(grup.map(async (id) => {{
                                 try {{
                                     let r = await fetch('/api/client/v4/offer/events/' + id, {{headers: hdrs}});
@@ -516,7 +591,7 @@ class BeraberlikteIadeApp(App):
                                 }} catch (e) {{}}
                             }}));
                         }}
-                        window.__dnb_detaylar = JSON.stringify(out);
+                        window.__dnb_paket = JSON.stringify(out);
                     }})();
                 }}
                 return "BEKLIYOR";
@@ -526,18 +601,18 @@ class BeraberlikteIadeApp(App):
             @run_on_ui_thread
             def _eval():
                 if self.webview is not None:
-                    self.webview.evaluateJavascript(js_fixture, None)
+                    self.webview.evaluateJavascript(js_paket, None)
                     self.webview.evaluateJavascript(
-                        "(function(){ return window.__dnb_detaylar || 'BEKLIYOR'; })();",
-                        self._fixture_cb(domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme)
+                        "(function(){ return window.__dnb_paket || 'BEKLIYOR'; })();",
+                        self._paket_cb(domain, tum_maclar, baslangic_idx, paket, bulunanlar, lig_sayisi, deneme)
                     )
 
             _eval()
         except Exception as e:
             self.tarama_aktif = False
-            self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"Detay JS Hatası: {e}")
+            self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"Paket JS Hatası: {e}")
 
-    def _fixture_cb(self, domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme):
+    def _paket_cb(self, domain, tum_maclar, baslangic_idx, paket, bulunanlar, lig_sayisi, deneme):
         from jnius import PythonJavaClass, java_method
         outer = self
 
@@ -549,39 +624,52 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 120:
-                        Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme + 1), 1.0)
+                    if deneme < 30:
+                        Clock.schedule_once(lambda *_: outer._paket_detay_tara(domain, tum_maclar, baslangic_idx, bulunanlar, lig_sayisi, deneme + 1), 0.8)
                     else:
-                        outer.tarama_aktif = False
-                        Clock.schedule_once(lambda *_: outer._sonuclari_goster([], domain, datetime.now(TR_TZ), hata="Detay taraması zaman aşımına uğradı"))
+                        # Bu paket zaman asimina ugrasa bile cokmeden sonraki pakete gec
+                        from android.runnable import run_on_ui_thread
+                        @run_on_ui_thread
+                        def _sifirla():
+                            if outer.webview is not None:
+                                outer.webview.evaluateJavascript("window.__dnb_paket=null;window.__dnb_paket_basladi=false;", None)
+                        _sifirla()
+                        Clock.schedule_once(lambda *_: outer._paket_detay_tara(domain, tum_maclar, baslangic_idx + 20, bulunanlar, lig_sayisi, 1))
                     return
 
-                outer.tarama_aktif = False
-                threading.Thread(target=outer._detaylari_coz_arka_plan, args=(val_str, domain, mac_adaylari, toplam_bulten, lig_sayisi), daemon=True).start()
+                from android.runnable import run_on_ui_thread
+                @run_on_ui_thread
+                def _temizle():
+                    if outer.webview is not None:
+                        outer.webview.evaluateJavascript("window.__dnb_paket=null;window.__dnb_paket_basladi=false;", None)
+                _temizle()
 
-        self._son_detay_cb = ValueCallback()
-        return self._son_detay_cb
+                threading.Thread(
+                    target=outer._paket_coz_arka_plan,
+                    args=(val_str, domain, tum_maclar, baslangic_idx, paket, bulunanlar, lig_sayisi),
+                    daemon=True
+                ).start()
 
-    def _detaylari_coz_arka_plan(self, ham_js_str, domain, mac_adaylari, toplam_bulten, lig_sayisi):
-        su_an = datetime.now(TR_TZ)
+        self._son_paket_cb = ValueCallback()
+        return self._son_paket_cb
+
+    def _paket_coz_arka_plan(self, ham_js_str, domain, tum_maclar, baslangic_idx, paket, bulunanlar, lig_sayisi):
         try:
             cozulen_str = json.loads(ham_js_str)
             detay_haritasi = json.loads(cozulen_str) if isinstance(cozulen_str, str) else cozulen_str
 
-            bulunanlar = []
-            for m in mac_adaylari:
+            for m in paket:
                 secimler = m.get("inline_secimler") or []
                 if not secimler:
                     ham_metin = detay_haritasi.get(m["id"])
-                    if not ham_metin:
-                        continue
-                    ham = json.loads(ham_metin)
-                    if isinstance(ham, dict) and "nodes" in ham:
-                        veriler = [devalue_coz(n["data"]) for n in ham.get("nodes", []) if n and n.get("type") == "data"]
-                    else:
-                        veriler = [ham]
-                    marketler = self._iteratif_topla(veriler, lambda d: "outcomes" in d and ("market" in d or "type" in d or "name" in d))
-                    secimler = self._dnb_kontrol(marketler, m["ev"], m["dep"])
+                    if ham_metin:
+                        ham = json.loads(ham_metin)
+                        if isinstance(ham, dict) and "nodes" in ham:
+                            veriler = [devalue_coz(n["data"]) for n in ham.get("nodes", []) if n and n.get("type") == "data"]
+                        else:
+                            veriler = [ham]
+                        marketler = self._iteratif_topla(veriler, lambda d: "outcomes" in d and ("market" in d or "type" in d or "name" in d))
+                        secimler = self._dnb_kontrol(marketler, m["ev"], m["dep"])
 
                 if secimler:
                     bulunanlar.append({
@@ -594,10 +682,9 @@ class BeraberlikteIadeApp(App):
                 if len(bulunanlar) >= 3:
                     break
 
-            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar[:3], domain, su_an, toplam_mac=toplam_bulten, lig_sayisi=lig_sayisi))
-        except Exception as e:
-            err = f"Detay Çözme Hatası: {type(e).__name__}"
-            Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
+            Clock.schedule_once(lambda *_: self._paket_detay_tara(domain, tum_maclar, baslangic_idx + 20, bulunanlar, lig_sayisi, 1))
+        except Exception:
+            Clock.schedule_once(lambda *_: self._paket_detay_tara(domain, tum_maclar, baslangic_idx + 20, bulunanlar, lig_sayisi, 1))
 
     def _iteratif_topla(self, kok, kosul_fn):
         sonuc = []
