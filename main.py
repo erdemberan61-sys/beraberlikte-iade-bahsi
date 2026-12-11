@@ -14,22 +14,22 @@ Window.clearcolor = (0.06, 0.09, 0.16, 1)
 
 class BeraberlikteIadeApp(App):
     def build(self):
-        self.title = "Lig Endpoint Teshis"
+        self.title = "Gercek API Yakalayici"
         self.ayar_yolu = os.path.join(self.user_data_dir, "ayar_v3.json")
         self.webview = None
 
         ana = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
         ust = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(8))
-        baslik = Label(text="Perth Glory Maç Yolu Doğrulama", bold=True, font_size="16sp", color=(0.22, 0.74, 0.97, 1), halign="left", valign="middle")
+        baslik = Label(text="Gerçek Bülten API Yakalayıcı", bold=True, font_size="16sp", color=(0.22, 0.74, 0.97, 1), halign="left", valign="middle")
         baslik.bind(size=baslik.setter("text_size"))
-        btn = Button(text="Test Et", size_hint_x=None, width=dp(90), background_normal="", background_color=(0.15, 0.39, 0.92, 1), bold=True)
+        btn = Button(text="Yakala", size_hint_x=None, width=dp(90), background_normal="", background_color=(0.15, 0.39, 0.92, 1), bold=True)
         btn.bind(on_release=lambda *_: self.test_baslat())
         ust.add_widget(baslik)
         ust.add_widget(btn)
         ana.add_widget(ust)
 
         scroll = ScrollView()
-        self.cikti = TextInput(text="Test ediliyor...", readonly=True, multiline=True, background_normal="", background_color=(0.10, 0.14, 0.22, 1), foreground_color=(1, 1, 1, 1), font_size="12sp", size_hint_y=None, height=dp(800))
+        self.cikti = TextInput(text="A-Ligi sayfası yükleniyor...", readonly=True, multiline=True, background_normal="", background_color=(0.10, 0.14, 0.22, 1), foreground_color=(1, 1, 1, 1), font_size="12sp", size_hint_y=None, height=dp(850))
         scroll.add_widget(self.cikti)
         ana.add_widget(scroll)
 
@@ -47,7 +47,7 @@ class BeraberlikteIadeApp(App):
 
     def test_baslat(self):
         domain = self.domain_oku()
-        self.cikti.text = "A-Ligi uç noktaları test ediliyor..."
+        self.cikti.text = "A-Ligi sayfası açılıyor, ağ istekleri dinleniyor..."
         from jnius import autoclass
         from android.runnable import run_on_ui_thread
 
@@ -62,51 +62,31 @@ class BeraberlikteIadeApp(App):
                 s.setJavaScriptEnabled(True)
                 s.setDomStorageEnabled(True)
                 self.webview.setWebViewClient(WebViewClient())
-            self.webview.loadUrl(f"{domain}/tr/sportsbook/football")
-            Clock.schedule_once(lambda *_: self._js_test(), 4.5)
+            # Dogrudan A-Ligi turnuva URL'sini ac
+            self.webview.loadUrl(f"{domain}/tr/sportsbook/football?tournament=sr%3Atournament%3A136")
+            Clock.schedule_once(lambda *_: self._js_yakala(), 6.0)
         _wv()
 
-    def _js_test(self):
+    def _js_yakala(self):
         from android.runnable import run_on_ui_thread
         js = """
         (function() {
-            if (window.__t_done) return window.__t_done;
-            if (!window.__t_run) {
-                window.__t_run = true;
-                (async () => {
-                    const adaylar = [
-                        '/tr/sportsbook/football/australia/a-league/__data.json',
-                        '/tr/sportsbook/football/australia/__data.json',
-                        '/tr/sportsbook/football/avustralya/a-ligi/__data.json',
-                        '/tr/sportsbook/football/avustralya/__data.json',
-                        '/tr/sportsbook/football/tournament/sr:tournament:136/__data.json',
-                        '/tr/sportsbook/football/sr:tournament:136/__data.json',
-                        '/tr/sportsbook/tournament/sr:tournament:136/__data.json'
-                    ];
-                    const res = [];
-                    for (const u of adaylar) {
-                        try {
-                            const r = await fetch(u);
-                            const txt = r.ok ? await r.text() : '';
-                            res.push(r.status + ' | Perth:' + txt.includes('Perth') + ' | ' + u);
-                        } catch (e) {
-                            res.push('ERR | ' + u);
-                        }
-                    }
-                    // Ayrica football/__data.json icindeki australia/a-league gecen kisimlari bul
-                    const ana = await fetch('/tr/sportsbook/football/__data.json').then(r => r.text()).catch(() => '');
-                    const idx = ana.toLowerCase().indexOf('adelaide');
-                    const kesit = idx > -1 ? ana.slice(Math.max(0, idx - 300), idx + 300) : 'Adelaide yok';
-                    window.__t_done = JSON.stringify({sonuclar: res, kesit: kesit});
-                })();
-            }
-            return "BEKLIYOR";
+            const icerik = document.body ? document.body.innerText : '';
+            const perthVar = icerik.includes('Perth');
+            const kaynaklar = performance.getEntriesByType('resource')
+                .filter(e => ['fetch', 'xmlhttprequest'].includes(e.initiatorType))
+                .map(e => e.initiatorType + ' -> ' + e.name);
+            return JSON.stringify({
+                url: location.href,
+                perthEkranda: perthVar,
+                ekranOzeti: icerik.slice(0, 350).replace(/\\n+/g, ' | '),
+                istekler: kaynaklar
+            });
         })();
         """
         @run_on_ui_thread
         def _eval():
-            self.webview.evaluateJavascript(js, None)
-            self.webview.evaluateJavascript("(function(){return window.__t_done||'BEKLIYOR';})();", self._cb())
+            self.webview.evaluateJavascript(js, self._cb())
         _eval()
 
     def _cb(self):
@@ -117,13 +97,24 @@ class BeraberlikteIadeApp(App):
             __javacontext__ = "app"
             @java_method("(Ljava/lang/Object;)V")
             def onReceiveValue(self, val):
-                s = str(val) if val else ""
-                if "BEKLIYOR" in s or not s or s == "null":
-                    Clock.schedule_once(lambda *_: outer._js_test(), 1.0)
-                    return
+                s = str(val) if val else "{}"
                 def _goster():
-                    obj = json.loads(json.loads(s))
-                    outer.cikti.text = "\n".join(obj.get("sonuclar", [])) + "\n\n--- JSON KESIT ---\n" + obj.get("kesit", "")
+                    try:
+                        obj = json.loads(json.loads(s))
+                        satirlar = [
+                            f"Perth Ekranda: {obj.get('perthEkranda')}",
+                            f"URL: {obj.get('url')}",
+                            "",
+                            "--- FETCH / XHR API ISTEKLERI ---"
+                        ]
+                        for i in obj.get("istekler", []):
+                            satirlar.append(i)
+                        satirlar.append("")
+                        satirlar.append("--- EKRAN OZETI ---")
+                        satirlar.append(obj.get("ekranOzeti", ""))
+                        outer.cikti.text = "\n".join(satirlar)
+                    except Exception as e:
+                        outer.cikti.text = f"Hata: {e}"
                 Clock.schedule_once(lambda *_: _goster())
         self._son = CB()
         return self._son
