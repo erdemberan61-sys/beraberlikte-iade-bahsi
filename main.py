@@ -209,7 +209,7 @@ class BeraberlikteIadeApp(App):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Tüm ülkeler ve futbol ligleri taranıyor..."
+        self.durum_lbl.text = "Tüm turnuvalar ve futbol bülteni taranıyor..."
         self.liste_alani.clear_widgets()
         domain = self.domain_oku()
         try:
@@ -259,21 +259,13 @@ class BeraberlikteIadeApp(App):
                     window.__dnb_bulten_basladi = true;
                     (async () => {
                         try {
-                            // Sayfadaki kapali ulke/lig akordeonlarini acmayi dene
-                            document.querySelectorAll('button, [role="button"], summary').forEach(el => {
-                                const txt = (el.innerText || '').trim();
-                                if (txt.length > 2 && txt.length < 35 && !txt.includes('Giriş') && !txt.includes('Kayıt')) {
-                                    try { el.click(); } catch (e) {}
-                                }
-                            });
-                            await new Promise(r => setTimeout(r, 1500));
-
                             const anaYollar = [
                                 '/tr/sportsbook/__data.json',
                                 '/tr/sportsbook/football/__data.json',
                                 '/tr/sportsbook/football/today/__data.json',
                                 '/tr/sportsbook/football/tomorrow/__data.json',
-                                '/tr/sportsbook/football/upcoming/__data.json'
+                                '/tr/sportsbook/football/upcoming/__data.json',
+                                '/tr/sportsbook/football/all/__data.json'
                             ];
 
                             const ilkPaketler = await Promise.all(anaYollar.map(u =>
@@ -282,7 +274,6 @@ class BeraberlikteIadeApp(App):
 
                             const birlesikHam = ilkPaketler.join(' ') + ' ' + (document.documentElement ? document.documentElement.innerHTML : '');
 
-                            // Tum sr:tournament:XXX ve sr:category:XXX kimliklerini topla
                             const turnuvalar = new Set();
                             const tEslesme = birlesikHam.match(/sr(?::|%3A)tournament(?::|%3A)(\\d+)/gi) || [];
                             tEslesme.forEach(m => {
@@ -297,8 +288,8 @@ class BeraberlikteIadeApp(App):
                                 kategoriler.add('sr:category:' + num);
                             });
 
-                            // Avustralya A-League (sr:tournament:136 ve 755) + tum bulunan turnuva ve kategoriler
-                            ['136','755','52','17','8','35','23','34','7','18','38','98','34480','325','155','202','196','242'].forEach(id => {
+                            // Avustralya A-League (136, 755) ve major lig/ulke kodlari
+                            ['136','755','52','17','8','35','23','34','7','18','38','98','34480','325','155','202','196','242','39','40','44','27','29','31','36','37'].forEach(id => {
                                 turnuvalar.add('sr:tournament:' + id);
                             });
 
@@ -313,8 +304,8 @@ class BeraberlikteIadeApp(App):
                             const liste = Array.from(yollar);
                             const sonuclar = ilkPaketler.filter(Boolean);
 
-                            for (let i = 0; i < liste.length; i += 20) {
-                                const grup = liste.slice(i, i + 20);
+                            for (let i = 0; i < liste.length; i += 15) {
+                                const grup = liste.slice(i, i + 15);
                                 const parcalar = await Promise.all(grup.map(url =>
                                     fetch(url).then(r => r.ok ? r.text() : '').catch(() => '')
                                 ));
