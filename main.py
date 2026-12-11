@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import threading
 from datetime import datetime, timezone, timedelta
 
@@ -209,7 +210,7 @@ class BeraberlikteIadeApp(App):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Tüm ligler ve futbol bülteni alınıyor..."
+        self.durum_lbl.text = "Tüm ülke ve lig bültenleri taranıyor..."
         self.liste_alani.clear_widgets()
         domain = self.domain_oku()
         try:
@@ -259,25 +260,33 @@ class BeraberlikteIadeApp(App):
                     window.__dnb_bulten_basladi = true;
                     (async () => {
                         try {
+                            const anaMetin = await fetch('/tr/sportsbook/football/__data.json').then(r => r.ok ? r.text() : '').catch(() => '');
                             const yollar = new Set([
-                                '/tr/sportsbook/football/__data.json',
                                 '/tr/sportsbook/football/today/__data.json',
                                 '/tr/sportsbook/football/tomorrow/__data.json',
                                 '/tr/sportsbook/football/upcoming/__data.json'
                             ]);
-                            document.querySelectorAll('a[href*="/tr/sportsbook/football/"]').forEach(a => {
-                                try {
-                                    const u = new URL(a.href, location.origin);
-                                    let p = u.pathname.replace(/\\/+$/, '');
-                                    if (p.startsWith('/tr/sportsbook/football/') && !p.includes('/fixture/') && !p.includes('/live')) {
-                                        yollar.add(p + '/__data.json');
-                                    }
-                                } catch (e) {}
+
+                            const slugEslesmeleri = anaMetin.match(/"slug"\s*:\s*"([a-z0-9-]+)"/g) || [];
+                            const yasak = new Set(['football', 'today', 'tomorrow', 'upcoming', 'live', 'outrights', 'specials', 'popular']);
+                            slugEslesmeleri.forEach(m => {
+                                const s = m.split(':')[1].replace(/["\\s]/g, '');
+                                if (s.length > 2 && !yasak.has(s) && !/^\\d+$/.test(s)) {
+                                    yollar.add('/tr/sportsbook/football/' + s + '/__data.json');
+                                }
                             });
-                            const liste = Array.from(yollar).slice(0, 60);
-                            const sonuclar = [];
-                            for (let i = 0; i < liste.length; i += 8) {
-                                const grup = liste.slice(i, i + 8);
+
+                            const htmlYollar = document.documentElement.innerHTML.match(/\\/tr\\/sportsbook\\/football\\/[a-z0-9_-]+(?:\\/[a-z0-9_-]+)?/g) || [];
+                            htmlYollar.forEach(p => {
+                                if (!p.includes('/fixture/') && !p.includes('/live')) {
+                                    yollar.add(p + '/__data.json');
+                                }
+                            });
+
+                            const liste = Array.from(yollar).slice(0, 120);
+                            const sonuclar = anaMetin ? [anaMetin] : [];
+                            for (let i = 0; i < liste.length; i += 12) {
+                                const grup = liste.slice(i, i + 12);
                                 const parcalar = await Promise.all(grup.map(url =>
                                     fetch(url).then(r => r.ok ? r.text() : '').catch(() => '')
                                 ));
@@ -319,7 +328,7 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 16:
+                    if deneme < 20:
                         Clock.schedule_once(lambda *_: outer._js_bulten_cek(domain, deneme + 1), 1.5)
                     else:
                         outer.tarama_aktif = False
@@ -389,7 +398,7 @@ class BeraberlikteIadeApp(App):
                 Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, toplam_mac=0))
                 return
 
-            aday_alt_kume = mac_adaylari[:150]
+            aday_alt_kume = mac_adaylari[:200]
             Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, aday_alt_kume, len(mac_adaylari), 1))
         except Exception as e:
             self.tarama_aktif = False
@@ -400,7 +409,7 @@ class BeraberlikteIadeApp(App):
         try:
             from android.runnable import run_on_ui_thread
             ids_json = json.dumps([m["id"] for m in mac_adaylari])
-            self.durum_lbl.text = f"{toplam_bulten} maç bulundu, en yakın {len(mac_adaylari)} maç taranıyor..."
+            self.durum_lbl.text = f"{toplam_bulten} maçtan en yakın {len(mac_adaylari)} maç taranıyor..."
 
             js_fixture = f"""
             (function() {{
@@ -410,8 +419,8 @@ class BeraberlikteIadeApp(App):
                     const ids = {ids_json};
                     (async () => {{
                         const out = {{}};
-                        for (let i = 0; i < ids.length; i += 12) {{
-                            const grup = ids.slice(i, i + 12);
+                        for (let i = 0; i < ids.length; i += 15) {{
+                            const grup = ids.slice(i, i + 15);
                             await Promise.all(grup.map(async (id) => {{
                                 try {{
                                     const r = await fetch('/tr/sportsbook/fixture/' + id + '/__data.json');
@@ -452,7 +461,7 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 50:
+                    if deneme < 60:
                         Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, toplam_bulten, deneme + 1), 1.0)
                     else:
                         outer.tarama_aktif = False
