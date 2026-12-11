@@ -14,13 +14,13 @@ Window.clearcolor = (0.06, 0.09, 0.16, 1)
 
 class BeraberlikteIadeApp(App):
     def build(self):
-        self.title = "v4 API Yapisi Dogrulama"
+        self.title = "X-Betr-Brand Header Yakalayici"
         self.ayar_yolu = os.path.join(self.user_data_dir, "ayar_v3.json")
         self.webview = None
 
         ana = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
         ust = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(8))
-        baslik = Label(text="v4 Offer JSON Yapısı", bold=True, font_size="16sp", color=(0.22, 0.74, 0.97, 1), halign="left", valign="middle")
+        baslik = Label(text="API Header & Veri Doğrulama", bold=True, font_size="16sp", color=(0.22, 0.74, 0.97, 1), halign="left", valign="middle")
         baslik.bind(size=baslik.setter("text_size"))
         btn = Button(text="Oku", size_hint_x=None, width=dp(90), background_normal="", background_color=(0.15, 0.39, 0.92, 1), bold=True)
         btn.bind(on_release=lambda *_: self.test_baslat())
@@ -29,7 +29,7 @@ class BeraberlikteIadeApp(App):
         ana.add_widget(ust)
 
         scroll = ScrollView()
-        self.cikti = TextInput(text="API yanıtı inceleniyor...", readonly=True, multiline=True, background_normal="", background_color=(0.10, 0.14, 0.22, 1), foreground_color=(1, 1, 1, 1), font_size="12sp", size_hint_y=None, height=dp(900))
+        self.cikti = TextInput(text="Header ve API yanıtı kontrol ediliyor...", readonly=True, multiline=True, background_normal="", background_color=(0.10, 0.14, 0.22, 1), foreground_color=(1, 1, 1, 1), font_size="12sp", size_hint_y=None, height=dp(900))
         scroll.add_widget(self.cikti)
         ana.add_widget(scroll)
 
@@ -47,7 +47,7 @@ class BeraberlikteIadeApp(App):
 
     def test_baslat(self):
         domain = self.domain_oku()
-        self.cikti.text = "A-Ligi v4 API ham yanıtı çekiliyor..."
+        self.cikti.text = "Sayfa yükleniyor, X-Betr-Brand test ediliyor..."
         from jnius import autoclass
         from android.runnable import run_on_ui_thread
 
@@ -74,15 +74,30 @@ class BeraberlikteIadeApp(App):
             if (!window.__v4_run) {
                 window.__v4_run = true;
                 (async () => {
-                    try {
-                        const r = await fetch('/api/client/v4/offer/competitions/sr:tournament:136?first=100');
-                        const txt = await r.text();
-                        const idx = txt.indexOf('Perth');
-                        const kesit = idx > -1 ? txt.slice(Math.max(0, idx - 350), idx + 450) : txt.slice(0, 700);
-                        window.__v4_done = JSON.stringify({status: r.status, len: txt.length, kesit: kesit});
-                    } catch (e) {
-                        window.__v4_done = JSON.stringify({err: String(e)});
+                    const markalar = ['youwin', 'hepsibahis', 'YOUWIN', 'HEPSIBAHIS', 'yw', 'hb'];
+                    const loglar = [];
+                    for (const m of markalar) {
+                        try {
+                            const r = await fetch('/api/client/v4/offer/competitions/sr:tournament:136?first=100', {
+                                headers: {
+                                    'X-Betr-Brand': m,
+                                    'X-Betr-Language': 'tr',
+                                    'Accept': 'application/json'
+                                }
+                            });
+                            const txt = await r.text();
+                            loglar.push(m + ' -> ' + r.status + ' (len:' + txt.length + ')');
+                            if (r.status === 200) {
+                                const idx = txt.indexOf('Perth');
+                                const kesit = idx > -1 ? txt.slice(Math.max(0, idx - 300), idx + 450) : txt.slice(0, 600);
+                                window.__v4_done = JSON.stringify({loglar: loglar, kesit: kesit});
+                                return;
+                            }
+                        } catch (e) {
+                            loglar.push(m + ' -> ERR');
+                        }
                     }
+                    window.__v4_done = JSON.stringify({loglar: loglar, kesit: '200 donen olmadi'});
                 })();
             }
             return "BEKLIYOR";
@@ -108,7 +123,7 @@ class BeraberlikteIadeApp(App):
                     return
                 def _goster():
                     obj = json.loads(json.loads(s))
-                    outer.cikti.text = f"Status: {obj.get('status')} | Uzunluk: {obj.get('len')}\n\n{obj.get('kesit', obj.get('err', ''))}"
+                    outer.cikti.text = "\n".join(obj.get("loglar", [])) + "\n\n--- YANIT KESITI ---\n" + obj.get("kesit", "")
                 Clock.schedule_once(lambda *_: _goster())
         self._son = CB()
         return self._son
