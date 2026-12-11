@@ -209,7 +209,7 @@ class BeraberlikteIadeApp(App):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Tüm ligler kayıpsız kuyruk sistemiyle çekiliyor..."
+        self.durum_lbl.text = "Sitedeki tüm ligler ve maçlar kayıpsız toplanıyor..."
         self.liste_alani.clear_widgets()
         domain = self.domain_oku()
         try:
@@ -232,7 +232,7 @@ class BeraberlikteIadeApp(App):
                         self.webview.setWebViewClient(WebViewClient())
                     else:
                         self.webview.evaluateJavascript(
-                            "window.__dnb_bulten=null;window.__dnb_bulten_basladi=false;window.__dnb_paket=null;window.__dnb_paket_basladi=false;",
+                            "window.__dnb_bulten=null;window.__dnb_bulten_basladi=false;window.__dnb_ilerleme='';window.__dnb_paket=null;window.__dnb_paket_basladi=false;",
                             None
                         )
 
@@ -257,6 +257,7 @@ class BeraberlikteIadeApp(App):
                 if (window.__dnb_bulten) return window.__dnb_bulten;
                 if (!window.__dnb_bulten_basladi) {
                     window.__dnb_bulten_basladi = true;
+                    window.__dnb_ilerleme = 'Lig listesi alınıyor...';
                     (async () => {
                         try {
                             const hdrs = {
@@ -282,7 +283,7 @@ class BeraberlikteIadeApp(App):
                                 kEs.forEach(m => hedefKategori.add('sr:category:' + m.match(/(\\d+)$/)[1]));
                             };
 
-                            // 1. ASAMA: Ana futbol ve kategori agaci
+                            // 1. ASAMA: Resmi futbol agaci + SvelteKit kokleri (kesin 200 OK gelene kadar dene)
                             const svelteYollar = [
                                 '/tr/sportsbook/__data.json',
                                 '/tr/sportsbook/football/__data.json',
@@ -292,14 +293,22 @@ class BeraberlikteIadeApp(App):
                             const apiKokYollar = [
                                 '/api/client/v4/offer/sports/Football',
                                 '/api/client/v4/offer/categories?sport=Football',
-                                '/api/client/v4/offer/competitions?sport=Football&first=500'
+                                '/api/client/v4/offer/competitions?sport=Football&first=1000'
                             ];
 
-                            const [svelteSonuclar, apiKokYanitlar] = await Promise.all([
-                                Promise.all(svelteYollar.map(u => fetch(u).then(r => r.ok ? r.text() : '').catch(() => ''))),
-                                Promise.all(apiKokYollar.map(u => apiGet(u)))
-                            ]);
-                            const apiKokSonuclar = apiKokYanitlar.filter(x => x.ok).map(x => x.text);
+                            const svelteSonuclar = await Promise.all(
+                                svelteYollar.map(u => fetch(u).then(r => r.ok ? r.text() : '').catch(() => ''))
+                            );
+
+                            const apiKokSonuclar = [];
+                            for (const u of apiKokYollar) {
+                                for (let d = 0; d < 4; d++) {
+                                    const res = await apiGet(u);
+                                    if (res.ok) { apiKokSonuclar.push(res.text); break; }
+                                    if (res.status === 404) break;
+                                    await bekle(600);
+                                }
+                            }
 
                             const ozetMaclar = [];
                             const gorulen = new Set();
@@ -343,11 +352,12 @@ class BeraberlikteIadeApp(App):
                             toplaIdler(ilkBirlesik, tumTurnuvalar, tumKategoriler);
                             apiKokSonuclar.forEach(t => { try { hamObjelerdenMacAyikla(JSON.parse(t)); } catch(e){} });
 
-                            // 2. ASAMA: Ulke kategorileri (4'erli gruplar + basarisizlari tekrar dene)
-                            for (let tur = 0; tur < 3; tur++) {
-                                const bekleyenKat = Array.from(tumKategoriler).filter(k => !tamamlananKategoriler.has(k));
+                            // 2. ASAMA: Tum ulke kategorilerini sifir kayipla cek
+                            for (let tur = 0; tur < 6; tur++) {
+                                const bekleyenKat = Array.from(tumKategoriler).filter(k => !tamamlananKategoriler.has(k)).sort();
                                 if (bekleyenKat.length === 0) break;
-                                const grupBoyutu = tur === 0 ? 5 : 2;
+                                window.__dnb_ilerleme = 'Ülke kategorileri: ' + tamamlananKategoriler.size + '/' + tumKategoriler.size;
+                                const grupBoyutu = tur === 0 ? 4 : 2;
                                 for (let i = 0; i < bekleyenKat.length; i += grupBoyutu) {
                                     const grup = bekleyenKat.slice(i, i + grupBoyutu);
                                     const yanitlar = await Promise.all(grup.map(async (cid) => {
@@ -359,22 +369,24 @@ class BeraberlikteIadeApp(App):
                                             tamamlananKategoriler.add(cid);
                                             toplaIdler(res.text, tumTurnuvalar, tumKategoriler);
                                             try { hamObjelerdenMacAyikla(JSON.parse(res.text)); } catch(e){}
+                                        } else if (res.status === 404) {
+                                            tamamlananKategoriler.add(cid);
                                         }
                                     });
-                                    await bekle(220);
+                                    await bekle(200);
                                 }
                                 if (Array.from(tumKategoriler).some(k => !tamamlananKategoriler.has(k))) await bekle(1200);
                             }
 
-                            // 3. ASAMA: Tum turnuva/ligler (Kayipsiz kuyruk: 200 OK donmeyeni sonraki turda tekrar cek)
-                            for (let tur = 0; tur < 4; tur++) {
-                                const bekleyenTur = Array.from(tumTurnuvalar).filter(t => !tamamlananTurnuvalar.has(t));
+                            // 3. ASAMA: Kesfedilen tum liglerin tamamini %100 tamamlanana kadar cek
+                            for (let tur = 0; tur < 8; tur++) {
+                                const bekleyenTur = Array.from(tumTurnuvalar).filter(t => !tamamlananTurnuvalar.has(t)).sort();
                                 if (bekleyenTur.length === 0) break;
-                                const grupBoyutu = tur === 0 ? 5 : (tur === 1 ? 3 : 2);
+                                const grupBoyutu = tur === 0 ? 4 : (tur === 1 ? 2 : 1);
                                 for (let i = 0; i < bekleyenTur.length; i += grupBoyutu) {
                                     const grup = bekleyenTur.slice(i, i + grupBoyutu);
                                     const yanitlar = await Promise.all(grup.map(async (tid) => {
-                                        const res = await apiGet('/api/client/v4/offer/competitions/' + tid + '?first=200');
+                                        const res = await apiGet('/api/client/v4/offer/competitions/' + tid + '?first=500');
                                         return {tid, res};
                                     }));
                                     yanitlar.forEach(({tid, res}) => {
@@ -386,7 +398,8 @@ class BeraberlikteIadeApp(App):
                                             tamamlananTurnuvalar.add(tid);
                                         }
                                     });
-                                    await bekle(220);
+                                    window.__dnb_ilerleme = 'Ligler taranıyor: ' + tamamlananTurnuvalar.size + '/' + tumTurnuvalar.size + ' (' + ozetMaclar.length + ' maç)';
+                                    await bekle(200);
                                 }
                                 if (Array.from(tumTurnuvalar).some(t => !tamamlananTurnuvalar.has(t))) await bekle(1500);
                             }
@@ -402,7 +415,7 @@ class BeraberlikteIadeApp(App):
                         }
                     })();
                 }
-                return "BEKLIYOR";
+                return "BEKLIYOR|" + (window.__dnb_ilerleme || "");
             })();
             """
 
@@ -411,7 +424,7 @@ class BeraberlikteIadeApp(App):
                 if self.webview is not None:
                     self.webview.evaluateJavascript(js_kodu, None)
                     self.webview.evaluateJavascript(
-                        "(function(){ return window.__dnb_bulten || 'BEKLIYOR'; })();",
+                        "(function(){ return window.__dnb_bulten || ('BEKLIYOR|' + (window.__dnb_ilerleme || '')); })();",
                         self._bulten_cb(domain, deneme)
                     )
 
@@ -432,8 +445,15 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 90:
-                        Clock.schedule_once(lambda *_: outer._js_bulten_cek(domain, deneme + 1), 1.5)
+                    if "BEKLIYOR|" in val_str:
+                        try:
+                            bilgi = json.loads(val_str).split("|", 1)[1]
+                            if bilgi:
+                                Clock.schedule_once(lambda *_: setattr(outer.durum_lbl, "text", bilgi))
+                        except Exception:
+                            pass
+                    if deneme < 120:
+                        Clock.schedule_once(lambda *_: outer._js_bulten_cek(domain, deneme + 1), 1.2)
                     else:
                         outer.tarama_aktif = False
                         Clock.schedule_once(lambda *_: outer._sonuclari_goster([], domain, datetime.now(TR_TZ), hata="Zaman aşımı (Cloudflare/Ağ)"))
@@ -534,7 +554,8 @@ class BeraberlikteIadeApp(App):
                     "inline_secimler": []
                 })
 
-            mac_adaylari.sort(key=lambda x: x["ts"])
+            # Deterministik siralama: ayni saatteki maclar her seferinde ayni sirada gelsin
+            mac_adaylari.sort(key=lambda x: (x["ts"], x["ev"].lower(), x["dep"].lower()))
 
             if not mac_adaylari:
                 self.tarama_aktif = False
@@ -593,11 +614,14 @@ class BeraberlikteIadeApp(App):
                         for (let i = 0; i < ids.length; i += 4) {{
                             const grup = ids.slice(i, i + 4);
                             await Promise.all(grup.map(async (id) => {{
-                                try {{
-                                    let r = await fetch('/api/client/v4/offer/events/' + id, {{headers: hdrs}});
-                                    if (!r.ok) r = await fetch('/tr/sportsbook/fixture/' + id + '/__data.json');
-                                    if (r.ok) out[id] = await r.text();
-                                }} catch (e) {{}}
+                                for (let d = 0; d < 3; d++) {{
+                                    try {{
+                                        let r = await fetch('/api/client/v4/offer/events/' + id, {{headers: hdrs}});
+                                        if (!r.ok && r.status !== 429) r = await fetch('/tr/sportsbook/fixture/' + id + '/__data.json');
+                                        if (r.ok) {{ out[id] = await r.text(); break; }}
+                                    }} catch (e) {{}}
+                                    await new Promise(r => setTimeout(r, 400));
+                                }}
                             }}));
                             await new Promise(r => setTimeout(r, 150));
                         }}
@@ -634,7 +658,7 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 35:
+                    if deneme < 40:
                         Clock.schedule_once(lambda *_: outer._paket_detay_tara(domain, tum_maclar, baslangic_idx, bulunanlar, lig_sayisi, deneme + 1), 0.8)
                     else:
                         from android.runnable import run_on_ui_thread
