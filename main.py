@@ -1,12 +1,8 @@
 import os
 import json
-import threading
-from datetime import datetime, timezone, timedelta
-
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.graphics import Color, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -16,163 +12,28 @@ from kivy.uix.textinput import TextInput
 
 Window.clearcolor = (0.06, 0.09, 0.16, 1)
 
-MIN_ORAN = 1.50
-TR_TZ = timezone(timedelta(hours=3))
-
-def devalue_coz(data_list):
-    if not isinstance(data_list, list) or not data_list:
-        return {}
-    n = len(data_list)
-    sonuclar = [None] * n
-    durum = [0] * n
-    yigin = [0]
-    while yigin:
-        idx = yigin[-1]
-        if not isinstance(idx, int) or idx < 0 or idx >= n or durum[idx] == 2:
-            yigin.pop()
-            continue
-        val = data_list[idx]
-        if durum[idx] == 0:
-            durum[idx] = 1
-            if isinstance(val, dict):
-                sonuclar[idx] = {}
-                for v in val.values():
-                    if isinstance(v, int) and 0 <= v < n and durum[v] == 0:
-                        yigin.append(v)
-            elif isinstance(val, list):
-                sonuclar[idx] = []
-                for v in val:
-                    if isinstance(v, int) and 0 <= v < n and durum[v] == 0:
-                        yigin.append(v)
-            else:
-                sonuclar[idx] = val
-                durum[idx] = 2
-                yigin.pop()
-        else:
-            if isinstance(val, dict):
-                d = sonuclar[idx]
-                for k, v in val.items():
-                    d[k] = sonuclar[v] if (isinstance(v, int) and 0 <= v < n) else v
-            elif isinstance(val, list):
-                lst = sonuclar[idx]
-                for v in val:
-                    lst.append(sonuclar[v] if (isinstance(v, int) and 0 <= v < n) else v)
-            durum[idx] = 2
-            yigin.pop()
-    return sonuclar[0]
-
-class KartKutusu(BoxLayout):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.orientation = "vertical"
-        self.padding = dp(14)
-        self.spacing = dp(10)
-        self.size_hint_y = None
-        self.bind(minimum_height=self.setter("height"))
-        with self.canvas.before:
-            Color(0.12, 0.16, 0.23, 1)
-            self.rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-        self.bind(pos=self._guncelle, size=self._guncelle)
-
-    def _guncelle(self, *args):
-        self.rect.pos = self.pos
-        self.rect.size = self.size
-
-class OranSatiri(BoxLayout):
-    def __init__(self, taraf, takim, oran, **kwargs):
-        super().__init__(**kwargs)
-        self.orientation = "horizontal"
-        self.padding = [dp(14), dp(10)]
-        self.spacing = dp(8)
-        self.size_hint_y = None
-        self.height = dp(56)
-
-        with self.canvas.before:
-            Color(0.07, 0.10, 0.17, 1)
-            self.rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
-            Color(0.13, 0.77, 0.37, 1)
-            self.sol_serit = RoundedRectangle(pos=self.pos, size=(dp(5), self.height), radius=[dp(2)])
-        self.bind(pos=self._guncelle, size=self._guncelle)
-
-        sol_kutu = BoxLayout(orientation="vertical", spacing=dp(2))
-        lbl_ust = Label(
-            text=f"Beraberlikte İade • {taraf}",
-            halign="left", valign="middle",
-            color=(0.58, 0.68, 0.82, 1),
-            font_size="11sp", size_hint_y=None, height=dp(16)
-        )
-        lbl_ust.bind(size=lbl_ust.setter("text_size"))
-
-        lbl_takim = Label(
-            text=takim,
-            halign="left", valign="middle",
-            bold=True,
-            color=(0.95, 0.97, 1.0, 1),
-            font_size="14sp",
-            shorten=True, shorten_from="right"
-        )
-        lbl_takim.bind(size=lbl_takim.setter("text_size"))
-
-        sol_kutu.add_widget(lbl_ust)
-        sol_kutu.add_widget(lbl_takim)
-
-        lbl_oran = Label(
-            text=f"{oran:.2f}",
-            halign="right", valign="middle",
-            bold=True,
-            color=(0.29, 0.87, 0.50, 1),
-            font_size="18sp",
-            size_hint_x=None, width=dp(68)
-        )
-        lbl_oran.bind(size=lbl_oran.setter("text_size"))
-
-        self.add_widget(sol_kutu)
-        self.add_widget(lbl_oran)
-
-    def _guncelle(self, *args):
-        self.rect.pos = self.pos
-        self.rect.size = self.size
-        self.sol_serit.pos = self.pos
-        self.sol_serit.size = (dp(5), self.height)
-
 class BeraberlikteIadeApp(App):
     def build(self):
-        self.title = "Beraberlikte Iade Bahsi"
+        self.title = "Lig Endpoint Teshis"
         self.ayar_yolu = os.path.join(self.user_data_dir, "ayar_v3.json")
         self.webview = None
-        self.tarama_aktif = False
 
         ana = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
-
         ust = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(8))
-        baslik = Label(text="Beraberlikte İade (>1.50)", bold=True, font_size="18sp", color=(0.22, 0.74, 0.97, 1), halign="left", valign="middle")
+        baslik = Label(text="Perth Glory Maç Yolu Doğrulama", bold=True, font_size="16sp", color=(0.22, 0.74, 0.97, 1), halign="left", valign="middle")
         baslik.bind(size=baslik.setter("text_size"))
-
-        btn_yenile = Button(text="Yenile", size_hint_x=None, width=dp(90), background_normal="", background_color=(0.15, 0.39, 0.92, 1), bold=True)
-        btn_yenile.bind(on_release=lambda *_: self.taramayi_baslat())
+        btn = Button(text="Test Et", size_hint_x=None, width=dp(90), background_normal="", background_color=(0.15, 0.39, 0.92, 1), bold=True)
+        btn.bind(on_release=lambda *_: self.test_baslat())
         ust.add_widget(baslik)
-        ust.add_widget(btn_yenile)
+        ust.add_widget(btn)
         ana.add_widget(ust)
 
-        adres_bar = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self.adres_input = TextInput(hint_text="Yeni numara (örn: 0694)", multiline=False, input_filter="int", background_normal="", background_color=(0.12, 0.16, 0.23, 1), foreground_color=(1, 1, 1, 1), hint_text_color=(0.58, 0.64, 0.72, 1), padding=[dp(10), dp(10)])
-        btn_adres = Button(text="Güncelle", size_hint_x=None, width=dp(95), background_normal="", background_color=(0.22, 0.65, 0.91, 1), color=(0.06, 0.09, 0.16, 1), bold=True)
-        btn_adres.bind(on_release=self.adres_guncelle_tiklandi)
-        adres_bar.add_widget(self.adres_input)
-        adres_bar.add_widget(btn_adres)
-        ana.add_widget(adres_bar)
-
-        self.durum_lbl = Label(text="Hazır.", size_hint_y=None, height=dp(24), font_size="12sp", color=(0.58, 0.64, 0.72, 1), halign="left", valign="middle")
-        self.durum_lbl.bind(size=self.durum_lbl.setter("text_size"))
-        ana.add_widget(self.durum_lbl)
-
         scroll = ScrollView()
-        self.liste_alani = BoxLayout(orientation="vertical", spacing=dp(12), size_hint_y=None)
-        self.liste_alani.bind(minimum_height=self.liste_alani.setter("height"))
-        scroll.add_widget(self.liste_alani)
+        self.cikti = TextInput(text="Test ediliyor...", readonly=True, multiline=True, background_normal="", background_color=(0.10, 0.14, 0.22, 1), foreground_color=(1, 1, 1, 1), font_size="12sp", size_hint_y=None, height=dp(800))
+        scroll.add_widget(self.cikti)
         ana.add_widget(scroll)
 
-        Clock.schedule_once(lambda *_: self.taramayi_baslat(), 0.6)
+        Clock.schedule_once(lambda *_: self.test_baslat(), 0.5)
         return ana
 
     def domain_oku(self):
@@ -184,476 +45,88 @@ class BeraberlikteIadeApp(App):
                 pass
         return "https://www.hepsibahis0694.com"
 
-    def domain_kaydet(self, numara_veya_url):
-        temiz = numara_veya_url.strip()
-        if temiz.isdigit():
-            yeni = f"https://www.hepsibahis{temiz}.com"
-        elif not temiz.startswith("http"):
-            yeni = "https://" + temiz
-        else:
-            yeni = temiz
-        yeni = yeni.rstrip("/")
-        os.makedirs(os.path.dirname(self.ayar_yolu), exist_ok=True)
-        with open(self.ayar_yolu, "w") as f:
-            json.dump({"domain": yeni}, f)
-        return yeni
-
-    def adres_guncelle_tiklandi(self, *_):
-        girilen = self.adres_input.text.strip()
-        if girilen:
-            self.domain_kaydet(girilen)
-            self.adres_input.text = ""
-            self.taramayi_baslat()
-
-    def taramayi_baslat(self):
-        if self.tarama_aktif:
-            return
-        self.tarama_aktif = True
-        self.durum_lbl.text = "Otomatik tam bülten keşfi başlatıldı..."
-        self.liste_alani.clear_widgets()
+    def test_baslat(self):
         domain = self.domain_oku()
-        try:
-            from jnius import autoclass
-            from android.runnable import run_on_ui_thread
+        self.cikti.text = "A-Ligi uç noktaları test ediliyor..."
+        from jnius import autoclass
+        from android.runnable import run_on_ui_thread
 
-            @run_on_ui_thread
-            def _wv_baslat():
-                try:
-                    PythonActivity = autoclass("org.kivy.android.PythonActivity")
-                    WebView = autoclass("android.webkit.WebView")
-                    WebViewClient = autoclass("android.webkit.WebViewClient")
-                    activity = PythonActivity.mActivity
+        @run_on_ui_thread
+        def _wv():
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            WebView = autoclass("android.webkit.WebView")
+            WebViewClient = autoclass("android.webkit.WebViewClient")
+            if self.webview is None:
+                self.webview = WebView(PythonActivity.mActivity)
+                s = self.webview.getSettings()
+                s.setJavaScriptEnabled(True)
+                s.setDomStorageEnabled(True)
+                self.webview.setWebViewClient(WebViewClient())
+            self.webview.loadUrl(f"{domain}/tr/sportsbook/football")
+            Clock.schedule_once(lambda *_: self._js_test(), 4.5)
+        _wv()
 
-                    if self.webview is None:
-                        self.webview = WebView(activity)
-                        settings = self.webview.getSettings()
-                        settings.setJavaScriptEnabled(True)
-                        settings.setDomStorageEnabled(True)
-                        self.webview.setWebViewClient(WebViewClient())
-                    else:
-                        self.webview.evaluateJavascript(
-                            "window.__dnb_bulten=null;window.__dnb_bulten_basladi=false;window.__dnb_detaylar=null;window.__dnb_detay_basladi=false;",
-                            None
-                        )
-
-                    self.webview.loadUrl(f"{domain}/tr/sportsbook/football")
-                    Clock.schedule_once(lambda *_: self._js_bulten_cek(domain, 1), 4.0)
-                except Exception as e:
-                    self.tarama_aktif = False
-                    err = f"WebView Hatası: {e}"
-                    Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=err))
-
-            _wv_baslat()
-        except Exception as e:
-            self.tarama_aktif = False
-            self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"Başlatma Hatası: {e}")
-
-    def _js_bulten_cek(self, domain, deneme):
-        try:
-            from android.runnable import run_on_ui_thread
-
-            js_kodu = """
-            (function() {
-                if (window.__dnb_bulten) return window.__dnb_bulten;
-                if (!window.__dnb_bulten_basladi) {
-                    window.__dnb_bulten_basladi = true;
-                    (async () => {
+    def _js_test(self):
+        from android.runnable import run_on_ui_thread
+        js = """
+        (function() {
+            if (window.__t_done) return window.__t_done;
+            if (!window.__t_run) {
+                window.__t_run = true;
+                (async () => {
+                    const adaylar = [
+                        '/tr/sportsbook/football/australia/a-league/__data.json',
+                        '/tr/sportsbook/football/australia/__data.json',
+                        '/tr/sportsbook/football/avustralya/a-ligi/__data.json',
+                        '/tr/sportsbook/football/avustralya/__data.json',
+                        '/tr/sportsbook/football/tournament/sr:tournament:136/__data.json',
+                        '/tr/sportsbook/football/sr:tournament:136/__data.json',
+                        '/tr/sportsbook/tournament/sr:tournament:136/__data.json'
+                    ];
+                    const res = [];
+                    for (const u of adaylar) {
                         try {
-                            const toplaIdler = (metin, hedefTurnuva, hedefKategori) => {
-                                const tEs = metin.match(/sr(?::|%3A)tournament(?::|%3A)(\\d+)/gi) || [];
-                                tEs.forEach(m => hedefTurnuva.add('sr:tournament:' + m.match(/(\\d+)$/)[1]));
-                                const kEs = metin.match(/sr(?::|%3A)category(?::|%3A)(\\d+)/gi) || [];
-                                kEs.forEach(m => hedefKategori.add('sr:category:' + m.match(/(\\d+)$/)[1]));
-                            };
-
-                            // 1. ASAMA: Ana futbol ve zaman sekmelerini cek
-                            const temelYollar = [
-                                '/tr/sportsbook/__data.json',
-                                '/tr/sportsbook/football/__data.json',
-                                '/tr/sportsbook/football/today/__data.json',
-                                '/tr/sportsbook/football/tomorrow/__data.json',
-                                '/tr/sportsbook/football/upcoming/__data.json',
-                                '/tr/sportsbook/football/all/__data.json'
-                            ];
-
-                            const ilkPaketler = await Promise.all(temelYollar.map(u =>
-                                fetch(u).then(r => r.ok ? r.text() : '').catch(() => '')
-                            ));
-
-                            const sonuclar = ilkPaketler.filter(Boolean);
-                            const tumTurnuvalar = new Set();
-                            const tarananTurnuvalar = new Set();
-                            const tumKategoriler = new Set();
-                            const tarananKategoriler = new Set();
-
-                            toplaIdler(sonuclar.join(' ') + ' ' + (document.documentElement ? document.documentElement.innerHTML : ''), tumTurnuvalar, tumKategoriler);
-
-                            // 2. ASAMA: Tum ulke/bolge kategorilerini cek ve iclerindeki yeni ligleri kesfet
-                            const katListesi = Array.from(tumKategoriler);
-                            for (let i = 0; i < katListesi.length; i += 15) {
-                                const grup = katListesi.slice(i, i + 15);
-                                grup.forEach(k => tarananKategoriler.add(k));
-                                const parcalar = await Promise.all(grup.map(cid =>
-                                    fetch('/tr/sportsbook/football/__data.json?category=' + encodeURIComponent(cid))
-                                        .then(r => r.ok ? r.text() : '').catch(() => '')
-                                ));
-                                parcalar.forEach(t => {
-                                    if (t) {
-                                        sonuclar.push(t);
-                                        toplaIdler(t, tumTurnuvalar, tumKategoriler);
-                                    }
-                                });
-                            }
-
-                            // 3. ASAMA: Kesfedilen tum turnuva/liglerin tamamini tara (2 dalga)
-                            for (let dalga = 0; dalga < 2; dalga++) {
-                                const bekleyenTurnuvalar = Array.from(tumTurnuvalar).filter(t => !tarananTurnuvalar.has(t));
-                                if (bekleyenTurnuvalar.length === 0) break;
-                                for (let i = 0; i < bekleyenTurnuvalar.length; i += 20) {
-                                    const grup = bekleyenTurnuvalar.slice(i, i + 20);
-                                    grup.forEach(t => tarananTurnuvalar.add(t));
-                                    const parcalar = await Promise.all(grup.map(tid =>
-                                        fetch('/tr/sportsbook/football/__data.json?tournament=' + encodeURIComponent(tid))
-                                            .then(r => r.ok ? r.text() : '').catch(() => '')
-                                    ));
-                                    parcalar.forEach(t => {
-                                        if (t) {
-                                            sonuclar.push(t);
-                                            toplaIdler(t, tumTurnuvalar, tumKategoriler);
-                                        }
-                                    });
-                                }
-                            }
-
-                            window.__dnb_bulten = JSON.stringify({
-                                ok: true,
-                                d_list: sonuclar,
-                                lig_sayisi: tarananTurnuvalar.size,
-                                ulke_sayisi: tarananKategoriler.size
-                            });
-                        } catch (err) {
-                            window.__dnb_bulten = JSON.stringify({ok: false, err: String(err)});
+                            const r = await fetch(u);
+                            const txt = r.ok ? await r.text() : '';
+                            res.push(r.status + ' | Perth:' + txt.includes('Perth') + ' | ' + u);
+                        } catch (e) {
+                            res.push('ERR | ' + u);
                         }
-                    })();
-                }
-                return "BEKLIYOR";
-            })();
-            """
+                    }
+                    // Ayrica football/__data.json icindeki australia/a-league gecen kisimlari bul
+                    const ana = await fetch('/tr/sportsbook/football/__data.json').then(r => r.text()).catch(() => '');
+                    const idx = ana.toLowerCase().indexOf('adelaide');
+                    const kesit = idx > -1 ? ana.slice(Math.max(0, idx - 300), idx + 300) : 'Adelaide yok';
+                    window.__t_done = JSON.stringify({sonuclar: res, kesit: kesit});
+                })();
+            }
+            return "BEKLIYOR";
+        })();
+        """
+        @run_on_ui_thread
+        def _eval():
+            self.webview.evaluateJavascript(js, None)
+            self.webview.evaluateJavascript("(function(){return window.__t_done||'BEKLIYOR';})();", self._cb())
+        _eval()
 
-            @run_on_ui_thread
-            def _eval():
-                if self.webview is not None:
-                    self.webview.evaluateJavascript(js_kodu, None)
-                    self.webview.evaluateJavascript(
-                        "(function(){ return window.__dnb_bulten || 'BEKLIYOR'; })();",
-                        self._bulten_cb(domain, deneme)
-                    )
-
-            _eval()
-        except Exception as e:
-            self.tarama_aktif = False
-            self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"JS Hatası: {e}")
-
-    def _bulten_cb(self, domain, deneme):
+    def _cb(self):
         from jnius import PythonJavaClass, java_method
         outer = self
-
-        class ValueCallback(PythonJavaClass):
+        class CB(PythonJavaClass):
             __javainterfaces__ = ["android/webkit/ValueCallback"]
             __javacontext__ = "app"
-
             @java_method("(Ljava/lang/Object;)V")
-            def onReceiveValue(self, value):
-                val_str = str(value) if value is not None else ""
-                if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 45:
-                        Clock.schedule_once(lambda *_: outer._js_bulten_cek(domain, deneme + 1), 1.5)
-                    else:
-                        outer.tarama_aktif = False
-                        Clock.schedule_once(lambda *_: outer._sonuclari_goster([], domain, datetime.now(TR_TZ), hata="Zaman aşımı (Cloudflare/Ağ)"))
+            def onReceiveValue(self, val):
+                s = str(val) if val else ""
+                if "BEKLIYOR" in s or not s or s == "null":
+                    Clock.schedule_once(lambda *_: outer._js_test(), 1.0)
                     return
-
-                threading.Thread(target=outer._mac_listesi_hazirla, args=(val_str, domain), daemon=True).start()
-
-        self._son_cb = ValueCallback()
-        return self._son_cb
-
-    def _mac_listesi_hazirla(self, ham_js_str, domain):
-        su_an = datetime.now(TR_TZ)
-        try:
-            cozulen_str = json.loads(ham_js_str)
-            paket = json.loads(cozulen_str) if isinstance(cozulen_str, str) else cozulen_str
-
-            if not paket.get("ok"):
-                self.tarama_aktif = False
-                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=f"Fetch Hatası: {paket.get('err')}"))
-                return
-
-            lig_sayisi = paket.get("lig_sayisi", 0)
-            veriler = []
-            for metin in paket.get("d_list", []):
-                if metin:
-                    try:
-                        ham = json.loads(metin)
-                        for node in ham.get("nodes", []):
-                            if node and node.get("type") == "data":
-                                veriler.append(devalue_coz(node["data"]))
-                    except Exception:
-                        continue
-
-            ham_maclar = self._iteratif_topla(veriler, lambda d: d.get("sport") == "Football" and "competitors" in d and "startTime" in d)
-            mac_adaylari = []
-            gorulen_id = set()
-
-            for mac in ham_maclar:
-                mid = mac.get("id")
-                if not mid or mid in gorulen_id:
-                    continue
-                gorulen_id.add(mid)
-
-                comps = mac.get("competitors") or []
-                if len(comps) < 2:
-                    continue
-                ev = comps[0].get("name", "Ev")
-                dep = comps[1].get("name", "Deplasman")
-
-                st_str = str(mac.get("startTime", ""))
-                try:
-                    dt_mac = datetime.fromisoformat(st_str.replace("Z", "+00:00")).astimezone(TR_TZ)
-                    if dt_mac < su_an:
-                        continue
-                    ts = dt_mac.timestamp()
-                    tarih_str = dt_mac.strftime("%d.%m.%Y")
-                    saat_str = dt_mac.strftime("%H:%M")
-                except Exception:
-                    continue
-
-                mac_adaylari.append({"id": mid, "ev": ev, "dep": dep, "tarih": tarih_str, "saat": saat_str, "ts": ts})
-
-            mac_adaylari.sort(key=lambda x: x["ts"])
-
-            if not mac_adaylari:
-                self.tarama_aktif = False
-                Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, toplam_mac=0, lig_sayisi=lig_sayisi))
-                return
-
-            Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, mac_adaylari, len(mac_adaylari), lig_sayisi, 1))
-        except Exception as e:
-            self.tarama_aktif = False
-            err = f"Liste İşleme Hatası: {type(e).__name__}"
-            Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
-
-    def _fixture_detaylarini_cek(self, domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme):
-        try:
-            from android.runnable import run_on_ui_thread
-            ids_json = json.dumps([m["id"] for m in mac_adaylari])
-            self.durum_lbl.text = f"{lig_sayisi} ligden {toplam_bulten} futbol maçı taranıyor..."
-
-            js_fixture = f"""
-            (function() {{
-                if (window.__dnb_detaylar) return window.__dnb_detaylar;
-                if (!window.__dnb_detay_basladi) {{
-                    window.__dnb_detay_basladi = true;
-                    const ids = {ids_json};
-                    (async () => {{
-                        const out = {{}};
-                        for (let i = 0; i < ids.length; i += 20) {{
-                            const grup = ids.slice(i, i + 20);
-                            await Promise.all(grup.map(async (id) => {{
-                                try {{
-                                    const r = await fetch('/tr/sportsbook/fixture/' + id + '/__data.json');
-                                    if (r.ok) out[id] = await r.text();
-                                }} catch (e) {{}}
-                            }}));
-                        }}
-                        window.__dnb_detaylar = JSON.stringify(out);
-                    }})();
-                }}
-                return "BEKLIYOR";
-            }})();
-            """
-
-            @run_on_ui_thread
-            def _eval():
-                if self.webview is not None:
-                    self.webview.evaluateJavascript(js_fixture, None)
-                    self.webview.evaluateJavascript(
-                        "(function(){ return window.__dnb_detaylar || 'BEKLIYOR'; })();",
-                        self._fixture_cb(domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme)
-                    )
-
-            _eval()
-        except Exception as e:
-            self.tarama_aktif = False
-            self._sonuclari_goster([], domain, datetime.now(TR_TZ), hata=f"Detay JS Hatası: {e}")
-
-    def _fixture_cb(self, domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme):
-        from jnius import PythonJavaClass, java_method
-        outer = self
-
-        class ValueCallback(PythonJavaClass):
-            __javainterfaces__ = ["android/webkit/ValueCallback"]
-            __javacontext__ = "app"
-
-            @java_method("(Ljava/lang/Object;)V")
-            def onReceiveValue(self, value):
-                val_str = str(value) if value is not None else ""
-                if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 120:
-                        Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, toplam_bulten, lig_sayisi, deneme + 1), 1.0)
-                    else:
-                        outer.tarama_aktif = False
-                        Clock.schedule_once(lambda *_: outer._sonuclari_goster([], domain, datetime.now(TR_TZ), hata="Detay taraması zaman aşımına uğradı"))
-                    return
-
-                outer.tarama_aktif = False
-                threading.Thread(target=outer._detaylari_coz_arka_plan, args=(val_str, domain, mac_adaylari, toplam_bulten, lig_sayisi), daemon=True).start()
-
-        self._son_detay_cb = ValueCallback()
-        return self._son_detay_cb
-
-    def _detaylari_coz_arka_plan(self, ham_js_str, domain, mac_adaylari, toplam_bulten, lig_sayisi):
-        su_an = datetime.now(TR_TZ)
-        try:
-            cozulen_str = json.loads(ham_js_str)
-            detay_haritasi = json.loads(cozulen_str) if isinstance(cozulen_str, str) else cozulen_str
-
-            bulunanlar = []
-            for m in mac_adaylari:
-                ham_metin = detay_haritasi.get(m["id"])
-                if not ham_metin:
-                    continue
-                ham = json.loads(ham_metin)
-                veriler = [devalue_coz(n["data"]) for n in ham.get("nodes", []) if n and n.get("type") == "data"]
-                marketler = self._iteratif_topla(veriler, lambda d: "outcomes" in d and ("market" in d or "type" in d or "name" in d))
-                secimler = self._dnb_kontrol(marketler, m["ev"], m["dep"])
-                if secimler:
-                    bulunanlar.append({
-                        "mac": f"{m['ev']} - {m['dep']}",
-                        "tarih": m["tarih"],
-                        "saat": m["saat"],
-                        "ts": m["ts"],
-                        "secimler": secimler
-                    })
-                if len(bulunanlar) >= 3:
-                    break
-
-            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar[:3], domain, su_an, toplam_mac=toplam_bulten, lig_sayisi=lig_sayisi))
-        except Exception as e:
-            err = f"Detay Çözme Hatası: {type(e).__name__}"
-            Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
-
-    def _iteratif_topla(self, kok, kosul_fn):
-        sonuc = []
-        yigin = [kok]
-        gorulen = set()
-        while yigin:
-            cur = yigin.pop()
-            if isinstance(cur, dict):
-                oid = id(cur)
-                if oid in gorulen:
-                    continue
-                gorulen.add(oid)
-                if kosul_fn(cur):
-                    sonuc.append(cur)
-                yigin.extend(cur.values())
-            elif isinstance(cur, list):
-                oid = id(cur)
-                if oid in gorulen:
-                    continue
-                gorulen.add(oid)
-                yigin.extend(cur)
-        return sonuc
-
-    def _dnb_kontrol(self, market_listesi, ev, dep):
-        tum_taraflar = {}
-        for m in market_listesi or []:
-            if not isinstance(m, dict):
-                continue
-            m_tip = str(m.get("type", "")).lower()
-            m_adi = str(m.get("market", "") or m.get("name", "")).lower()
-            sec = str(m.get("section", "")).lower()
-            if "half" in m_tip or "half" in m_adi or "yarı" in m_adi or (sec and sec != "match"):
-                continue
-            birlesik = m_tip + " " + m_adi
-            if any(k in birlesik for k in ["drawnobet", "draw_no_bet", "draw no bet", "beraberlikte"]):
-                for out in m.get("outcomes") or []:
-                    if out.get("status") != "ACTIVE":
-                        continue
-                    try:
-                        oran = float(out.get("odds") or 0)
-                    except (ValueError, TypeError):
-                        oran = 0
-                    if oran <= 1.0:
-                        continue
-                    val = str(out.get("value") or out.get("name") or "")
-                    if val in ["1", "HOME", "home"] or ev.lower() in val.lower():
-                        anahtar = ("Ev Sahibi", ev)
-                    elif val in ["2", "AWAY", "away"] or dep.lower() in val.lower():
-                        anahtar = ("Deplasman", dep)
-                    else:
-                        anahtar = ("Seçim", val)
-                    tum_taraflar[anahtar] = oran
-
-        if len(tum_taraflar) < 2 or not all(oran > MIN_ORAN for oran in tum_taraflar.values()):
-            return []
-
-        sirali = sorted(tum_taraflar.items(), key=lambda x: 0 if x[0][0] == "Ev Sahibi" else 1)
-        return [(k[0], k[1], v) for k, v in sirali]
-
-    def _sonuclari_goster(self, bulunanlar, domain, su_an, hata=None, toplam_mac=0, lig_sayisi=0):
-        self.liste_alani.clear_widgets()
-        temiz_domain = domain.replace("https://www.", "").replace("https://", "")
-        saat = su_an.strftime("%H:%M")
-
-        if hata:
-            self.durum_lbl.text = f"{temiz_domain} • {hata}"
-            self.liste_alani.add_widget(Label(text=f"{hata}\nAdresi kontrol edip Yenile'ye basın.", color=(0.97, 0.44, 0.44, 1), halign="center", size_hint_y=None, height=dp(80)))
-            return
-
-        self.durum_lbl.text = f"{temiz_domain} • {lig_sayisi} lig / {toplam_mac} maç • {saat}"
-
-        if not bulunanlar:
-            self.liste_alani.add_widget(Label(text="İki tarafı da > 1.50 olan yaklaşan maç bulunamadı.", color=(0.58, 0.64, 0.72, 1), halign="center", size_hint_y=None, height=dp(80)))
-            return
-
-        for i, b in enumerate(bulunanlar, 1):
-            kart = KartKutusu()
-
-            ust = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(24))
-            lbl_no = Label(
-                text=f"YAKLAŞAN MAÇ #{i}",
-                font_size="12sp", bold=True,
-                color=(0.58, 0.64, 0.72, 1),
-                halign="left", valign="middle"
-            )
-            lbl_no.bind(size=lbl_no.setter("text_size"))
-
-            lbl_saat = Label(
-                text=f"{b['tarih']}  |  Saat {b['saat']}",
-                font_size="13sp", bold=True,
-                color=(0.22, 0.74, 0.97, 1),
-                halign="right", valign="middle"
-            )
-            lbl_saat.bind(size=lbl_saat.setter("text_size"))
-            ust.add_widget(lbl_no)
-            ust.add_widget(lbl_saat)
-
-            lbl_mac = Label(
-                text=b["mac"],
-                bold=True, font_size="16sp",
-                color=(1, 1, 1, 1),
-                halign="left", valign="middle",
-                size_hint_y=None, height=dp(30),
-                shorten=True, shorten_from="right"
-            )
-            lbl_mac.bind(size=lbl_mac.setter("text_size"))
-
-            kart.add_widget(ust)
-            kart.add_widget(lbl_mac)
-            for taraf, takim, oran in b["secimler"]:
-                kart.add_widget(OranSatiri(taraf, takim, oran))
-            self.liste_alani.add_widget(kart)
+                def _goster():
+                    obj = json.loads(json.loads(s))
+                    outer.cikti.text = "\n".join(obj.get("sonuclar", [])) + "\n\n--- JSON KESIT ---\n" + obj.get("kesit", "")
+                Clock.schedule_once(lambda *_: _goster())
+        self._son = CB()
+        return self._son
 
 if __name__ == "__main__":
     BeraberlikteIadeApp().run()
