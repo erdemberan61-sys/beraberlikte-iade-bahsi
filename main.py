@@ -209,7 +209,7 @@ class BeraberlikteIadeApp(App):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Tüm turnuvalar ve futbol bülteni taranıyor..."
+        self.durum_lbl.text = "Tüm ülkeler ve futbol ligleri taranıyor..."
         self.liste_alani.clear_widgets()
         domain = self.domain_oku()
         try:
@@ -259,12 +259,30 @@ class BeraberlikteIadeApp(App):
                     window.__dnb_bulten_basladi = true;
                     (async () => {
                         try {
-                            const anaMetin = await fetch('/tr/sportsbook/football/__data.json').then(r => r.ok ? r.text() : '').catch(() => '');
-                            const bugunMetin = await fetch('/tr/sportsbook/football/today/__data.json').then(r => r.ok ? r.text() : '').catch(() => '');
-                            const yarinMetin = await fetch('/tr/sportsbook/football/tomorrow/__data.json').then(r => r.ok ? r.text() : '').catch(() => '');
-                            const birlesikHam = anaMetin + ' ' + bugunMetin + ' ' + yarinMetin + ' ' + (document.documentElement ? document.documentElement.innerHTML : '');
+                            // Sayfadaki kapali ulke/lig akordeonlarini acmayi dene
+                            document.querySelectorAll('button, [role="button"], summary').forEach(el => {
+                                const txt = (el.innerText || '').trim();
+                                if (txt.length > 2 && txt.length < 35 && !txt.includes('Giriş') && !txt.includes('Kayıt')) {
+                                    try { el.click(); } catch (e) {}
+                                }
+                            });
+                            await new Promise(r => setTimeout(r, 1500));
 
-                            // Tum sr:tournament:XXX kimliklerini topla
+                            const anaYollar = [
+                                '/tr/sportsbook/__data.json',
+                                '/tr/sportsbook/football/__data.json',
+                                '/tr/sportsbook/football/today/__data.json',
+                                '/tr/sportsbook/football/tomorrow/__data.json',
+                                '/tr/sportsbook/football/upcoming/__data.json'
+                            ];
+
+                            const ilkPaketler = await Promise.all(anaYollar.map(u =>
+                                fetch(u).then(r => r.ok ? r.text() : '').catch(() => '')
+                            ));
+
+                            const birlesikHam = ilkPaketler.join(' ') + ' ' + (document.documentElement ? document.documentElement.innerHTML : '');
+
+                            // Tum sr:tournament:XXX ve sr:category:XXX kimliklerini topla
                             const turnuvalar = new Set();
                             const tEslesme = birlesikHam.match(/sr(?::|%3A)tournament(?::|%3A)(\\d+)/gi) || [];
                             tEslesme.forEach(m => {
@@ -272,26 +290,31 @@ class BeraberlikteIadeApp(App):
                                 turnuvalar.add('sr:tournament:' + num);
                             });
 
-                            // Avustralya A-League (sr:tournament:136) ve majör ligleri garantiye al
-                            ['136','52','17','8','35','23','34','7','18','38','98','34480','325','155','202','196','242'].forEach(id => {
+                            const kategoriler = new Set();
+                            const kEslesme = birlesikHam.match(/sr(?::|%3A)category(?::|%3A)(\\d+)/gi) || [];
+                            kEslesme.forEach(m => {
+                                const num = m.match(/(\\d+)$/)[1];
+                                kategoriler.add('sr:category:' + num);
+                            });
+
+                            // Avustralya A-League (sr:tournament:136 ve 755) + tum bulunan turnuva ve kategoriler
+                            ['136','755','52','17','8','35','23','34','7','18','38','98','34480','325','155','202','196','242'].forEach(id => {
                                 turnuvalar.add('sr:tournament:' + id);
                             });
 
-                            const yollar = new Set([
-                                '/tr/sportsbook/football/upcoming/__data.json'
-                            ]);
+                            const yollar = new Set();
                             turnuvalar.forEach(tid => {
                                 yollar.add('/tr/sportsbook/football/__data.json?tournament=' + encodeURIComponent(tid));
                             });
+                            kategoriler.forEach(cid => {
+                                yollar.add('/tr/sportsbook/football/__data.json?category=' + encodeURIComponent(cid));
+                            });
 
-                            const liste = Array.from(yollar).slice(0, 150);
-                            const sonuclar = [];
-                            if (anaMetin) sonuclar.push(anaMetin);
-                            if (bugunMetin) sonuclar.push(bugunMetin);
-                            if (yarinMetin) sonuclar.push(yarinMetin);
+                            const liste = Array.from(yollar);
+                            const sonuclar = ilkPaketler.filter(Boolean);
 
-                            for (let i = 0; i < liste.length; i += 15) {
-                                const grup = liste.slice(i, i + 15);
+                            for (let i = 0; i < liste.length; i += 20) {
+                                const grup = liste.slice(i, i + 20);
                                 const parcalar = await Promise.all(grup.map(url =>
                                     fetch(url).then(r => r.ok ? r.text() : '').catch(() => '')
                                 ));
@@ -333,7 +356,7 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 25:
+                    if deneme < 30:
                         Clock.schedule_once(lambda *_: outer._js_bulten_cek(domain, deneme + 1), 1.5)
                     else:
                         outer.tarama_aktif = False
@@ -403,8 +426,7 @@ class BeraberlikteIadeApp(App):
                 Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, toplam_mac=0))
                 return
 
-            aday_alt_kume = mac_adaylari[:200]
-            Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, aday_alt_kume, len(mac_adaylari), 1))
+            Clock.schedule_once(lambda *_: self._fixture_detaylarini_cek(domain, mac_adaylari, len(mac_adaylari), 1))
         except Exception as e:
             self.tarama_aktif = False
             err = f"Liste İşleme Hatası: {type(e).__name__}"
@@ -414,7 +436,7 @@ class BeraberlikteIadeApp(App):
         try:
             from android.runnable import run_on_ui_thread
             ids_json = json.dumps([m["id"] for m in mac_adaylari])
-            self.durum_lbl.text = f"{toplam_bulten} maçtan en yakın {len(mac_adaylari)} maç taranıyor..."
+            self.durum_lbl.text = f"Toplam {toplam_bulten} futbol maçının tamamı taranıyor..."
 
             js_fixture = f"""
             (function() {{
@@ -424,8 +446,8 @@ class BeraberlikteIadeApp(App):
                     const ids = {ids_json};
                     (async () => {{
                         const out = {{}};
-                        for (let i = 0; i < ids.length; i += 15) {{
-                            const grup = ids.slice(i, i + 15);
+                        for (let i = 0; i < ids.length; i += 20) {{
+                            const grup = ids.slice(i, i + 20);
                             await Promise.all(grup.map(async (id) => {{
                                 try {{
                                     const r = await fetch('/tr/sportsbook/fixture/' + id + '/__data.json');
@@ -466,7 +488,7 @@ class BeraberlikteIadeApp(App):
             def onReceiveValue(self, value):
                 val_str = str(value) if value is not None else ""
                 if not val_str or val_str == "null" or "BEKLIYOR" in val_str:
-                    if deneme < 60:
+                    if deneme < 90:
                         Clock.schedule_once(lambda *_: outer._fixture_detaylarini_cek(domain, mac_adaylari, toplam_bulten, deneme + 1), 1.0)
                     else:
                         outer.tarama_aktif = False
