@@ -16,7 +16,6 @@ from kivy.uix.textinput import TextInput
 
 Window.clearcolor = (0.06, 0.09, 0.16, 1)
 
-MIN_ORAN = 1.50
 TR_TZ = timezone(timedelta(hours=3))
 
 def devalue_coz(data_list):
@@ -142,25 +141,53 @@ class BeraberlikteIadeApp(App):
         self.webview = None
         self.tarama_aktif = False
 
+        ayarlar = self.ayarlari_oku()
+        self.min_oran = ayarlar.get("min_oran", 1.50)
+
         ana = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
 
         ust = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(8))
-        baslik = Label(text="Beraberlikte İade (>1.50)", bold=True, font_size="18sp", color=(0.22, 0.74, 0.97, 1), halign="left", valign="middle")
-        baslik.bind(size=baslik.setter("text_size"))
+        self.baslik_lbl = Label(
+            text=f"Beraberlikte İade (>={self.min_oran:.2f})",
+            bold=True, font_size="17sp",
+            color=(0.22, 0.74, 0.97, 1),
+            halign="left", valign="middle"
+        )
+        self.baslik_lbl.bind(size=self.baslik_lbl.setter("text_size"))
 
         btn_yenile = Button(text="Yenile", size_hint_x=None, width=dp(90), background_normal="", background_color=(0.15, 0.39, 0.92, 1), bold=True)
         btn_yenile.bind(on_release=lambda *_: self.taramayi_baslat())
-        ust.add_widget(baslik)
+        ust.add_widget(self.baslik_lbl)
         ust.add_widget(btn_yenile)
         ana.add_widget(ust)
 
-        adres_bar = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self.adres_input = TextInput(hint_text="Yeni numara (örn: 0694)", multiline=False, input_filter="int", background_normal="", background_color=(0.12, 0.16, 0.23, 1), foreground_color=(1, 1, 1, 1), hint_text_color=(0.58, 0.64, 0.72, 1), padding=[dp(10), dp(10)])
-        btn_adres = Button(text="Güncelle", size_hint_x=None, width=dp(95), background_normal="", background_color=(0.22, 0.65, 0.91, 1), color=(0.06, 0.09, 0.16, 1), bold=True)
-        btn_adres.bind(on_release=self.adres_guncelle_tiklandi)
-        adres_bar.add_widget(self.adres_input)
-        adres_bar.add_widget(btn_adres)
-        ana.add_widget(adres_bar)
+        ayar_bar = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
+        self.adres_input = TextInput(
+            hint_text="No (örn: 0694)",
+            multiline=False, input_filter="int",
+            background_normal="", background_color=(0.12, 0.16, 0.23, 1),
+            foreground_color=(1, 1, 1, 1), hint_text_color=(0.58, 0.64, 0.72, 1),
+            padding=[dp(10), dp(10)]
+        )
+        self.oran_input = TextInput(
+            hint_text=f"Oran ({self.min_oran:.2f})",
+            multiline=False, input_filter="float",
+            size_hint_x=None, width=dp(105),
+            background_normal="", background_color=(0.12, 0.16, 0.23, 1),
+            foreground_color=(0.29, 0.87, 0.50, 1), hint_text_color=(0.58, 0.64, 0.72, 1),
+            padding=[dp(10), dp(10)]
+        )
+        btn_kaydet = Button(
+            text="Uygula",
+            size_hint_x=None, width=dp(85),
+            background_normal="", background_color=(0.22, 0.65, 0.91, 1),
+            color=(0.06, 0.09, 0.16, 1), bold=True
+        )
+        btn_kaydet.bind(on_release=self.ayarlar_guncelle_tiklandi)
+        ayar_bar.add_widget(self.adres_input)
+        ayar_bar.add_widget(self.oran_input)
+        ayar_bar.add_widget(btn_kaydet)
+        ana.add_widget(ayar_bar)
 
         self.durum_lbl = Label(text="Hazır.", size_hint_y=None, height=dp(24), font_size="12sp", color=(0.58, 0.64, 0.72, 1), halign="left", valign="middle")
         self.durum_lbl.bind(size=self.durum_lbl.setter("text_size"))
@@ -175,34 +202,60 @@ class BeraberlikteIadeApp(App):
         Clock.schedule_once(lambda *_: self.taramayi_baslat(), 0.6)
         return ana
 
-    def domain_oku(self):
+    def ayarlari_oku(self):
         if os.path.exists(self.ayar_yolu):
             try:
                 with open(self.ayar_yolu, "r") as f:
-                    return json.load(f).get("domain", "https://www.hepsibahis0694.com")
+                    veri = json.load(f)
+                    if "domain" not in veri:
+                        veri["domain"] = "https://www.hepsibahis0694.com"
+                    if "min_oran" not in veri:
+                        veri["min_oran"] = 1.50
+                    return veri
             except Exception:
                 pass
-        return "https://www.hepsibahis0694.com"
+        return {"domain": "https://www.hepsibahis0694.com", "min_oran": 1.50}
 
-    def domain_kaydet(self, numara_veya_url):
-        temiz = numara_veya_url.strip()
-        if temiz.isdigit():
-            yeni = f"https://www.hepsibahis{temiz}.com"
-        elif not temiz.startswith("http"):
-            yeni = "https://" + temiz
-        else:
-            yeni = temiz
-        yeni = yeni.rstrip("/")
+    def domain_oku(self):
+        return self.ayarlari_oku().get("domain", "https://www.hepsibahis0694.com")
+
+    def ayarlari_kaydet(self, numara_veya_url=None, yeni_oran=None):
+        mevcut = self.ayarlari_oku()
+        if numara_veya_url:
+            temiz = numara_veya_url.strip()
+            if temiz.isdigit():
+                yeni = f"https://www.hepsibahis{temiz}.com"
+            elif not temiz.startswith("http"):
+                yeni = "https://" + temiz
+            else:
+                yeni = temiz
+            mevcut["domain"] = yeni.rstrip("/")
+        if yeni_oran is not None and yeni_oran > 1.0:
+            mevcut["min_oran"] = round(float(yeni_oran), 2)
+            self.min_oran = mevcut["min_oran"]
         os.makedirs(os.path.dirname(self.ayar_yolu), exist_ok=True)
         with open(self.ayar_yolu, "w") as f:
-            json.dump({"domain": yeni}, f)
-        return yeni
+            json.dump(mevcut, f)
+        return mevcut
 
-    def adres_guncelle_tiklandi(self, *_):
-        girilen = self.adres_input.text.strip()
-        if girilen:
-            self.domain_kaydet(girilen)
+    def ayarlar_guncelle_tiklandi(self, *_):
+        girilen_no = self.adres_input.text.strip()
+        girilen_oran = self.oran_input.text.strip().replace(",", ".")
+        yeni_oran_val = None
+        if girilen_oran:
+            try:
+                val = float(girilen_oran)
+                if val > 1.0:
+                    yeni_oran_val = val
+            except ValueError:
+                pass
+
+        if girilen_no or yeni_oran_val is not None:
+            self.ayarlari_kaydet(numara_veya_url=girilen_no or None, yeni_oran=yeni_oran_val)
             self.adres_input.text = ""
+            self.oran_input.text = ""
+            self.oran_input.hint_text = f"Oran ({self.min_oran:.2f})"
+            self.baslik_lbl.text = f"Beraberlikte İade (>={self.min_oran:.2f})"
             self.taramayi_baslat()
 
     def taramayi_baslat(self):
@@ -283,7 +336,6 @@ class BeraberlikteIadeApp(App):
                                 kEs.forEach(m => hedefKategori.add('sr:category:' + m.match(/(\\d+)$/)[1]));
                             };
 
-                            // 1. ASAMA: Resmi futbol agaci + SvelteKit kokleri (kesin 200 OK gelene kadar dene)
                             const svelteYollar = [
                                 '/tr/sportsbook/__data.json',
                                 '/tr/sportsbook/football/__data.json',
@@ -352,7 +404,6 @@ class BeraberlikteIadeApp(App):
                             toplaIdler(ilkBirlesik, tumTurnuvalar, tumKategoriler);
                             apiKokSonuclar.forEach(t => { try { hamObjelerdenMacAyikla(JSON.parse(t)); } catch(e){} });
 
-                            // 2. ASAMA: Tum ulke kategorilerini sifir kayipla cek
                             for (let tur = 0; tur < 6; tur++) {
                                 const bekleyenKat = Array.from(tumKategoriler).filter(k => !tamamlananKategoriler.has(k)).sort();
                                 if (bekleyenKat.length === 0) break;
@@ -378,7 +429,6 @@ class BeraberlikteIadeApp(App):
                                 if (Array.from(tumKategoriler).some(k => !tamamlananKategoriler.has(k))) await bekle(1200);
                             }
 
-                            // 3. ASAMA: Kesfedilen tum liglerin tamamini %100 tamamlanana kadar cek
                             for (let tur = 0; tur < 8; tur++) {
                                 const bekleyenTur = Array.from(tumTurnuvalar).filter(t => !tamamlananTurnuvalar.has(t)).sort();
                                 if (bekleyenTur.length === 0) break;
@@ -554,7 +604,6 @@ class BeraberlikteIadeApp(App):
                     "inline_secimler": []
                 })
 
-            # Deterministik siralama: ayni saatteki maclar her seferinde ayni sirada gelsin
             mac_adaylari.sort(key=lambda x: (x["ts"], x["ev"].lower(), x["dep"].lower()))
 
             if not mac_adaylari:
@@ -772,7 +821,7 @@ class BeraberlikteIadeApp(App):
                         anahtar = ("Seçim", val)
                     tum_taraflar[anahtar] = oran
 
-        if len(tum_taraflar) < 2 or not all(oran > MIN_ORAN for oran in tum_taraflar.values()):
+        if len(tum_taraflar) < 2 or not all(oran >= self.min_oran for oran in tum_taraflar.values()):
             return []
 
         sirali = sorted(tum_taraflar.items(), key=lambda x: 0 if x[0][0] == "Ev Sahibi" else 1)
@@ -791,7 +840,7 @@ class BeraberlikteIadeApp(App):
         self.durum_lbl.text = f"{temiz_domain} • {lig_sayisi} lig / {toplam_mac} maç • {saat}"
 
         if not bulunanlar:
-            self.liste_alani.add_widget(Label(text="İki tarafı da > 1.50 olan yaklaşan maç bulunamadı.", color=(0.58, 0.64, 0.72, 1), halign="center", size_hint_y=None, height=dp(80)))
+            self.liste_alani.add_widget(Label(text=f"İki tarafı da >= {self.min_oran:.2f} olan yaklaşan maç bulunamadı.", color=(0.58, 0.64, 0.72, 1), halign="center", size_hint_y=None, height=dp(80)))
             return
 
         for i, b in enumerate(bulunanlar, 1):
