@@ -143,6 +143,7 @@ class BeraberlikteIadeApp(App):
 
         ayarlar = self.ayarlari_oku()
         self.min_oran = ayarlar.get("min_oran", 1.50)
+        aktif_no = self.domain_no_cikar(ayarlar.get("domain", "https://www.hepsibahis0694.com"))
 
         ana = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
 
@@ -163,7 +164,7 @@ class BeraberlikteIadeApp(App):
 
         ayar_bar = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
         self.adres_input = TextInput(
-            hint_text="No (örn: 0694)",
+            hint_text=f"No ({aktif_no})",
             multiline=False, input_filter="int",
             background_normal="", background_color=(0.12, 0.16, 0.23, 1),
             foreground_color=(1, 1, 1, 1), hint_text_color=(0.58, 0.64, 0.72, 1),
@@ -189,7 +190,13 @@ class BeraberlikteIadeApp(App):
         ayar_bar.add_widget(btn_kaydet)
         ana.add_widget(ayar_bar)
 
-        self.durum_lbl = Label(text="Hazır.", size_hint_y=None, height=dp(24), font_size="12sp", color=(0.58, 0.64, 0.72, 1), halign="left", valign="middle")
+        self.durum_lbl = Label(
+            text=f"{self.temiz_domain(self.domain_oku())} • Hazır.",
+            size_hint_y=None, height=dp(24),
+            font_size="12sp", bold=True,
+            color=(0.75, 0.82, 0.92, 1),
+            halign="left", valign="middle"
+        )
         self.durum_lbl.bind(size=self.durum_lbl.setter("text_size"))
         ana.add_widget(self.durum_lbl)
 
@@ -201,6 +208,17 @@ class BeraberlikteIadeApp(App):
 
         Clock.schedule_once(lambda *_: self.taramayi_baslat(), 0.6)
         return ana
+
+    def temiz_domain(self, domain_url):
+        return domain_url.replace("https://www.", "").replace("http://www.", "").replace("https://", "").replace("http://", "").rstrip("/")
+
+    def domain_no_cikar(self, domain_url):
+        temiz = self.temiz_domain(domain_url)
+        rakamlar = "".join(ch for ch in temiz.split(".")[0] if ch.isdigit())
+        return rakamlar if rakamlar else "0694"
+
+    def durum_guncelle(self, domain, mesaj):
+        self.durum_lbl.text = f"{self.temiz_domain(domain)} • {mesaj}"
 
     def ayarlari_oku(self):
         if os.path.exists(self.ayar_yolu):
@@ -251,20 +269,23 @@ class BeraberlikteIadeApp(App):
                 pass
 
         if girilen_no or yeni_oran_val is not None:
-            self.ayarlari_kaydet(numara_veya_url=girilen_no or None, yeni_oran=yeni_oran_val)
+            yeni_ayar = self.ayarlari_kaydet(numara_veya_url=girilen_no or None, yeni_oran=yeni_oran_val)
+            guncel_domain = yeni_ayar["domain"]
             self.adres_input.text = ""
+            self.adres_input.hint_text = f"No ({self.domain_no_cikar(guncel_domain)})"
             self.oran_input.text = ""
             self.oran_input.hint_text = f"Oran ({self.min_oran:.2f})"
             self.baslik_lbl.text = f"Beraberlikte İade (>={self.min_oran:.2f})"
+            self.durum_guncelle(guncel_domain, "Alan adı güncellendi, taranıyor...")
             self.taramayi_baslat()
 
     def taramayi_baslat(self):
         if self.tarama_aktif:
             return
         self.tarama_aktif = True
-        self.durum_lbl.text = "Sitedeki tüm ligler ve maçlar kayıpsız toplanıyor..."
-        self.liste_alani.clear_widgets()
         domain = self.domain_oku()
+        self.durum_guncelle(domain, "Tüm ligler ve maçlar toplanıyor...")
+        self.liste_alani.clear_widgets()
         try:
             from jnius import autoclass
             from android.runnable import run_on_ui_thread
@@ -499,7 +520,7 @@ class BeraberlikteIadeApp(App):
                         try:
                             bilgi = json.loads(val_str).split("|", 1)[1]
                             if bilgi:
-                                Clock.schedule_once(lambda *_: setattr(outer.durum_lbl, "text", bilgi))
+                                Clock.schedule_once(lambda *_: outer.durum_guncelle(domain, bilgi))
                         except Exception:
                             pass
                     if deneme < 120:
@@ -618,9 +639,9 @@ class BeraberlikteIadeApp(App):
             Clock.schedule_once(lambda *_: self._sonuclari_goster([], domain, su_an, hata=err))
 
     def _paket_detay_tara(self, domain, tum_maclar, baslangic_idx, bulunanlar, lig_sayisi, deneme):
-        if len(bulunanlar) >= 3 or baslangic_idx >= len(tum_maclar):
+        if len(bulunanlar) >= 20 or baslangic_idx >= len(tum_maclar):
             self.tarama_aktif = False
-            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar[:3], domain, datetime.now(TR_TZ), toplam_mac=len(tum_maclar), lig_sayisi=lig_sayisi))
+            Clock.schedule_once(lambda *_: self._sonuclari_goster(bulunanlar[:20], domain, datetime.now(TR_TZ), toplam_mac=len(tum_maclar), lig_sayisi=lig_sayisi))
             return
 
         paket = tum_maclar[baslangic_idx:baslangic_idx + 20]
@@ -636,7 +657,7 @@ class BeraberlikteIadeApp(App):
                         "ts": m["ts"],
                         "secimler": m["inline_secimler"]
                     })
-                    if len(bulunanlar) >= 3:
+                    if len(bulunanlar) >= 20:
                         break
             Clock.schedule_once(lambda *_: self._paket_detay_tara(domain, tum_maclar, baslangic_idx + 20, bulunanlar, lig_sayisi, 1))
             return
@@ -645,7 +666,7 @@ class BeraberlikteIadeApp(App):
             from android.runnable import run_on_ui_thread
             ids_json = json.dumps(sorgulanacak_idler)
             bitis = min(baslangic_idx + 20, len(tum_maclar))
-            self.durum_lbl.text = f"{lig_sayisi} lig / {len(tum_maclar)} maçtan {baslangic_idx + 1}-{bitis} kontrol ediliyor..."
+            self.durum_guncelle(domain, f"{lig_sayisi} lig / {len(tum_maclar)} maç ({baslangic_idx + 1}-{bitis} kontrol ediliyor...)")
 
             js_paket = f"""
             (function() {{
@@ -761,7 +782,7 @@ class BeraberlikteIadeApp(App):
                         "ts": m["ts"],
                         "secimler": secimler
                     })
-                if len(bulunanlar) >= 3:
+                if len(bulunanlar) >= 20:
                     break
 
             Clock.schedule_once(lambda *_: self._paket_detay_tara(domain, tum_maclar, baslangic_idx + 20, bulunanlar, lig_sayisi, 1))
@@ -829,15 +850,14 @@ class BeraberlikteIadeApp(App):
 
     def _sonuclari_goster(self, bulunanlar, domain, su_an, hata=None, toplam_mac=0, lig_sayisi=0):
         self.liste_alani.clear_widgets()
-        temiz_domain = domain.replace("https://www.", "").replace("https://", "")
         saat = su_an.strftime("%H:%M")
 
         if hata:
-            self.durum_lbl.text = f"{temiz_domain} • {hata}"
+            self.durum_guncelle(domain, hata)
             self.liste_alani.add_widget(Label(text=f"{hata}\nAdresi kontrol edip Yenile'ye basın.", color=(0.97, 0.44, 0.44, 1), halign="center", size_hint_y=None, height=dp(80)))
             return
 
-        self.durum_lbl.text = f"{temiz_domain} • {lig_sayisi} lig / {toplam_mac} maç • {saat}"
+        self.durum_guncelle(domain, f"{lig_sayisi} lig / {toplam_mac} maçtan {len(bulunanlar)} sonuç • {saat}")
 
         if not bulunanlar:
             self.liste_alani.add_widget(Label(text=f"İki tarafı da >= {self.min_oran:.2f} olan yaklaşan maç bulunamadı.", color=(0.58, 0.64, 0.72, 1), halign="center", size_hint_y=None, height=dp(80)))
